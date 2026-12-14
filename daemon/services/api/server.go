@@ -16,6 +16,7 @@ import (
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 	"golang.org/x/time/rate"
 
+	"github.com/tinkerologie/unraid-management-agent/daemon/constants"
 	_ "github.com/tinkerologie/unraid-management-agent/daemon/docs" // Swagger docs
 	"github.com/tinkerologie/unraid-management-agent/daemon/domain"
 	"github.com/tinkerologie/unraid-management-agent/daemon/dto"
@@ -23,6 +24,7 @@ import (
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/agent"
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/alerting"
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/collectors"
+	"github.com/tinkerologie/unraid-management-agent/daemon/services/communityapps"
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/controllers"
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/watchdog"
 )
@@ -80,12 +82,22 @@ type Server struct {
 	agentSvc            *agent.Service
 	toolPolicyStore     *domain.ToolPolicyStore
 
+	communityAppsCatalog *communityapps.Catalog
+	communityAppsService *communityapps.Service
+
 	// diskSpinFn replaces the array controller's spin calls in tests.
 	diskSpinFn func(diskID string, up bool) error
 
 	// collectDiagnosticsFn and writeArchiveFn replace bundle collection and archive creation in tests.
 	collectDiagnosticsFn func(ctx context.Context, appCtx *domain.Context) (*dto.DiagnosticBundle, error)
 	writeArchiveFn       func(w io.Writer, b *dto.DiagnosticBundle) error
+
+	// Coalesced background refresh of Docker update status after container updates.
+	dockerUpdatesRefreshMu      sync.Mutex
+	dockerUpdatesRefreshRunning bool
+	dockerUpdatesRefreshPending bool
+	dockerUpdatesRefreshWG      sync.WaitGroup
+	dockerUpdatesRefreshFn      func(ctx context.Context) (*dto.ContainerUpdatesResult, error)
 
 	// Embedded cache store for lock-free atomic access to collector data
 	*CacheStore
@@ -100,6 +112,7 @@ func NewServer(ctx *domain.Context) *Server {
 // NewServerWithCollectorManager creates a new API server with a collector manager for runtime control.
 func NewServerWithCollectorManager(ctx *domain.Context, cm CollectorManagerInterface) *Server {
 	cancelCtx, cancelFunc := context.WithCancel(context.Background())
+	communityCatalog := communityapps.NewHostCatalog()
 	s := &Server{
 		ctx:              ctx,
 		router:           mux.NewRouter(),
@@ -109,6 +122,9 @@ func NewServerWithCollectorManager(ctx *domain.Context, cm CollectorManagerInter
 		collectorManager: cm,
 		CacheStore:       &CacheStore{registry: ctx.Platform},
 		networkAccess:    collectors.NewNetworkAccessDiscovery(ctx.WANIPLookup),
+
+		communityAppsCatalog: communityCatalog,
+		communityAppsService: communityapps.NewHostService(communityCatalog),
 	}
 
 	if !ctx.WebSocketDisabled {
@@ -178,6 +194,11 @@ func (s *Server) setupRoutes() {
 	api.HandleFunc("/disks/{id}", s.handleDisk).Methods("GET")
 	api.HandleFunc("/shares", s.handleShares).Methods("GET")
 	api.HandleFunc("/docker", s.handleDockerList).Methods("GET")
+	api.HandleFunc("/community-applications", s.handleCommunityAppsSearch).Methods(http.MethodGet)
+	api.HandleFunc("/community-applications/install-plans", s.handleCommunityAppsPrepare).Methods(http.MethodPost)
+	api.HandleFunc("/community-applications/install-plans/{id}/confirm", s.handleCommunityAppsConfirm).Methods(http.MethodPost)
+	api.HandleFunc("/community-applications/install-attempts/{id}", s.handleCommunityAppsAttempt).Methods(http.MethodGet)
+	api.HandleFunc("/community-applications/{reference}", s.handleCommunityAppInspection).Methods(http.MethodGet)
 	api.HandleFunc("/docker/networks", s.handleDockerNetworks).Methods("GET")
 	api.HandleFunc("/docker/port-conflicts", s.handleDockerPortConflicts).Methods("GET")
 	api.HandleFunc("/docker/updates", s.handleDockerCheckUpdates).Methods("GET")
@@ -229,6 +250,7 @@ func (s *Server) setupRoutes() {
 	api.HandleFunc("/docker/{id}/unpause", s.handleDockerUnpause).Methods("POST")
 	api.HandleFunc("/docker/{id}/remove", s.handleDockerRemove).Methods("POST")
 	api.HandleFunc("/docker/{id}/autostart", s.handleDockerAutostart).Methods("POST")
+	api.HandleFunc("/docker/{id}/networks/attach", s.handleDockerAttachNetwork).Methods("POST")
 
 	api.HandleFunc("/vm/{name}/start", s.handleVMStart).Methods("POST")
 	api.HandleFunc("/vm/{name}/stop", s.handleVMStop).Methods("POST")
@@ -420,6 +442,7 @@ func (s *Server) RegisterMCPRoutes(handler http.Handler) {
 	if handler == nil {
 		return
 	}
+	handler = withMCPRequestCredential(handler)
 	s.router.Handle("/mcp", handler)
 	s.router.Handle("/mcp/", handler)
 	if secret := strings.TrimSpace(s.ctx.MCPConnectSecret); secret != "" {
@@ -433,7 +456,7 @@ const mcpStatelessPath = "/mcp-stateless"
 // connect-secret path. The router applies its normal bearer authentication.
 func (s *Server) RegisterMCPStatelessRoute(handler http.Handler) {
 	if handler != nil {
-		s.router.Handle(mcpStatelessPath, handler)
+		s.router.Handle(mcpStatelessPath, withMCPRequestCredential(handler))
 	}
 }
 
@@ -501,6 +524,9 @@ func (s *Server) Ready() <-chan struct{} {
 
 // StartHTTP starts the HTTP server
 func (s *Server) StartHTTP() error {
+	// Recover interrupted installs before accepting new confirmations.
+	s.communityAppsService.StartRecovery(s.cancelCtx)
+
 	// JoinHostPort brackets IPv6 addresses; an empty BindAddress yields
 	// ":port", which preserves the bind-to-all-interfaces default.
 	s.httpServer = &http.Server{
@@ -542,6 +568,76 @@ func (s *Server) Stop() {
 			logger.Error("Server shutdown error: %v", err)
 		}
 	}
+	s.dockerUpdatesRefreshWG.Wait()
+	s.communityAppsService.Close()
+}
+
+// TriggerDockerUpdatesRefresh starts a coalesced background refresh of the
+// agent's Docker update status cache and publishes the refreshed snapshot.
+// Concurrent calls while a refresh is running coalesce into one trailing run.
+func (s *Server) TriggerDockerUpdatesRefresh() {
+	if s == nil || s.ctx == nil || s.ctx.Hub == nil || s.cancelCtx == nil {
+		return
+	}
+	if s.cancelCtx.Err() != nil {
+		return
+	}
+
+	s.dockerUpdatesRefreshMu.Lock()
+	if s.dockerUpdatesRefreshRunning {
+		s.dockerUpdatesRefreshPending = true
+		s.dockerUpdatesRefreshMu.Unlock()
+		return
+	}
+	s.dockerUpdatesRefreshRunning = true
+	refreshFn := s.dockerUpdatesRefreshFn
+	s.dockerUpdatesRefreshWG.Add(1)
+	s.dockerUpdatesRefreshMu.Unlock()
+
+	go func() {
+		defer s.dockerUpdatesRefreshWG.Done()
+		for {
+			if s.cancelCtx.Err() == nil {
+				var (
+					result *dto.ContainerUpdatesResult
+					err    error
+				)
+				if refreshFn != nil {
+					result, err = refreshFn(s.cancelCtx)
+				} else {
+					dc := controllers.NewDockerController()
+					result, err = dc.CheckAllContainerUpdates(s.cancelCtx)
+					_ = dc.Close()
+				}
+				if err != nil {
+					logger.Warning("API: background Docker update refresh failed: %v", err)
+				} else if result != nil {
+					domain.Publish(s.ctx.Hub, constants.TopicDockerUpdatesUpdate, result)
+				}
+			}
+
+			s.dockerUpdatesRefreshMu.Lock()
+			if !s.dockerUpdatesRefreshPending || s.cancelCtx.Err() != nil {
+				s.dockerUpdatesRefreshPending = false
+				s.dockerUpdatesRefreshRunning = false
+				s.dockerUpdatesRefreshMu.Unlock()
+				return
+			}
+			s.dockerUpdatesRefreshPending = false
+			refreshFn = s.dockerUpdatesRefreshFn
+			s.dockerUpdatesRefreshMu.Unlock()
+		}
+	}()
+}
+
+// TriggerDockerRefresh requests an immediate refresh of the Docker container and
+// network collectors when dynamic collection orchestration is active.
+func (s *Server) TriggerDockerRefresh() {
+	if s == nil || s.dynamic == nil {
+		return
+	}
+	s.dynamic.RequestRefresh("docker")
+	s.dynamic.RequestRefresh("docker_networks")
 }
 
 func (s *Server) subscribeToEvents(ctx context.Context, readyWg *sync.WaitGroup) {
@@ -743,19 +839,24 @@ func (s *Server) GetHealthStatus() map[string]any {
 		health["array_used_percent"] = arrayStatus.UsedPercent
 	}
 
-	// Disk health summary
+	// Disk health summary; excluded entries are not counted.
 	disks := s.GetDisksCache()
 	healthyDisks := 0
 	warningDisks := 0
+	unknownDisks := 0
 	for _, disk := range disks {
-		if disk.Status == "PASSED" && (disk.Temperature == nil || *disk.Temperature <= 50) {
+		switch disk.HealthClass() {
+		case dto.DiskHealthHealthy:
 			healthyDisks++
-		} else {
+		case dto.DiskHealthWarning:
 			warningDisks++
+		case dto.DiskHealthUnknown:
+			unknownDisks++
 		}
 	}
 	health["healthy_disks"] = healthyDisks
 	health["warning_disks"] = warningDisks
+	health["unknown_disks"] = unknownDisks
 
 	// Container health
 	containers := s.GetDockerCache()

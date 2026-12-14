@@ -15,8 +15,22 @@ type connectedClient struct {
 	capturingClient
 }
 
-func (*connectedClient) IsConnected() bool { return true }
-func (*connectedClient) Disconnect(uint)   {}
+func (*connectedClient) IsConnected() bool      { return true }
+func (*connectedClient) IsConnectionOpen() bool { return true }
+func (*connectedClient) Disconnect(uint)        {}
+
+func TestDelayedBrokerLossKeepsOpenConnection(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.HomeAssistantMode = false
+	client := NewClient(cfg, "tower", "test", nil)
+	client.client = &connectedClient{capturingClient{published: map[string]string{}}}
+	client.handleConnect()
+	defer client.Disconnect()
+	client.handleDisconnect(errors.New("prior connection lost"))
+	if !client.IsConnected() || client.connectContext.Err() != nil {
+		t.Fatal("prior loss cancelled the open connection")
+	}
+}
 
 func TestConnectionStateHandler(t *testing.T) {
 	config := DefaultConfig()
@@ -63,6 +77,7 @@ func TestDisconnectWithoutHandler(t *testing.T) {
 type closedClient struct{ pahomqtt.Client }
 
 func (*closedClient) IsConnected() bool { return false }
+func (*closedClient) Disconnect(uint)   {}
 
 // Disconnect without an open broker connection changes no state, so the
 // handler is not called.

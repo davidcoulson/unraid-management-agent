@@ -2,14 +2,18 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/mux"
 	"github.com/tinkerologie/unraid-management-agent/daemon/constants"
@@ -250,29 +254,31 @@ func (s *Server) handleDockerList(w http.ResponseWriter, _ *http.Request) {
 // handleDockerInfo godoc
 //
 //	@Summary		Get specific Docker container
-//	@Description	Read information about a specific Docker container by ID or name
+//	@Description	Resolve the live Docker container by ID or name and show its native catalog link when available
 //	@Tags			Docker
 //	@Produce		json
 //	@Param			id	path		string	true	"Container ID or name"
-//	@Success		200	{object}	dto.ContainerInfo	"Container information"
+//	@Success		200	{object}	dto.ContainerDetail	"Container information"
 //	@Failure		404	{object}	dto.Response		"Container not found"
+//	@Failure		503	{object}	dto.Response		"Docker container information unavailable"
 //	@Router			/docker/{id} [get]
 func (s *Server) handleDockerInfo(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	containerID := vars["id"]
 	logger.Debug("API: Getting container info for %s", containerID)
 
-	containers := s.GetDockerCache()
-
-	// Find container by ID or name
-	for _, container := range containers {
-		if container.ID == containerID || container.Name == containerID {
-			respondJSON(w, http.StatusOK, container)
-			return
-		}
+	detail, err := s.GetDockerContainer(r.Context(), containerID)
+	if err != nil {
+		respondJSON(w, http.StatusServiceUnavailable, dto.Response{
+			Success: false, Message: "Docker container information unavailable", Timestamp: time.Now(),
+		})
+		return
+	}
+	if detail != nil {
+		respondJSON(w, http.StatusOK, detail)
+		return
 	}
 
-	// Container not found
 	respondJSON(w, http.StatusNotFound, dto.Response{
 		Success:   false,
 		Message:   fmt.Sprintf("Container not found: %s", containerID),
@@ -1595,36 +1601,110 @@ func (s *Server) handleUserScripts(w http.ResponseWriter, _ *http.Request) {
 // handleUserScriptExecute godoc
 //
 //	@Summary		Execute user script
-//	@Description	Run a user script by name
+//	@Description	Run a user script by name with optional execution mode and positional arguments passed directly via argv without shell interpolation
 //	@Tags			User Scripts
 //	@Accept			json
 //	@Produce		json
 //	@Param			name	path		string							true	"Script name"
-//	@Param			options	body		dto.UserScriptExecuteRequest	false	"Execution options"
+//	@Param			options	body		dto.UserScriptExecuteRequest	false	"Execution options and optional positional args"
 //	@Success		200		{object}	dto.UserScriptExecuteResponse	"Execution result"
+//	@Failure		400		{object}	dto.UserScriptExecuteResponse	"Invalid script name, malformed body, unknown fields, or invalid args"
 //	@Failure		500		{object}	dto.UserScriptExecuteResponse	"Failed to execute"
 //	@Router			/user-scripts/{name}/execute [post]
 func (s *Server) handleUserScriptExecute(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	scriptName := vars["name"]
 
-	// Parse request body for execution options
-	var req dto.UserScriptExecuteRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		// Use defaults if no body provided
-		req.Background = true
-		req.Wait = false
+	if err := lib.ValidateUserScriptName(scriptName); err != nil {
+		respondJSON(w, http.StatusBadRequest, dto.UserScriptExecuteResponse{
+			Success:    false,
+			ScriptName: scriptName,
+			Error:      err.Error(),
+		})
+		return
 	}
 
-	// Execute the script
-	response, err := controllers.ExecuteUserScript(scriptName, req.Background, req.Wait)
+	req, err := decodeUserScriptExecuteRequest(r.Body)
 	if err != nil {
+		respondJSON(w, http.StatusBadRequest, dto.UserScriptExecuteResponse{
+			Success:    false,
+			ScriptName: scriptName,
+			Error:      err.Error(),
+		})
+		return
+	}
+
+	response, err := controllers.ExecuteUserScriptWithArgs(r.Context(), scriptName, req.Background, req.Wait, req.Args)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, controllers.ErrInvalidUserScriptTarget) {
+			status = http.StatusBadRequest
+		}
 		logger.Error("API: Failed to execute user script %s: %v", scriptName, err)
-		respondJSON(w, http.StatusInternalServerError, response)
+		respondJSON(w, status, response)
 		return
 	}
 
 	respondJSON(w, http.StatusOK, response)
+}
+
+const maxUserScriptRequestBodyBytes = 1 << 20
+
+func decodeUserScriptExecuteRequest(body io.Reader) (dto.UserScriptExecuteRequest, error) {
+	rawBody, err := io.ReadAll(io.LimitReader(body, maxUserScriptRequestBodyBytes+1))
+	if err != nil {
+		return dto.UserScriptExecuteRequest{}, fmt.Errorf("failed to read request body: %w", err)
+	}
+	if len(rawBody) > maxUserScriptRequestBodyBytes {
+		return dto.UserScriptExecuteRequest{}, fmt.Errorf("request body exceeds maximum allowed size")
+	}
+	if !utf8.Valid(rawBody) {
+		return dto.UserScriptExecuteRequest{}, fmt.Errorf("request body must be valid UTF-8")
+	}
+	if len(bytes.TrimSpace(rawBody)) == 0 {
+		return dto.UserScriptExecuteRequest{Background: true, Wait: false}, nil
+	}
+
+	var rawReq struct {
+		Background bool              `json:"background"`
+		Wait       bool              `json:"wait"`
+		Args       []json.RawMessage `json:"args,omitempty"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(rawBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rawReq); err != nil {
+		return dto.UserScriptExecuteRequest{}, fmt.Errorf("invalid request body: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return dto.UserScriptExecuteRequest{}, fmt.Errorf("invalid request body: unexpected trailing data")
+	}
+
+	var parsedArgs []string
+	if rawReq.Args != nil {
+		parsedArgs = make([]string, 0, len(rawReq.Args))
+		for i, rawElem := range rawReq.Args {
+			trimmed := bytes.TrimSpace(rawElem)
+			if len(trimmed) == 0 || trimmed[0] != '"' {
+				return dto.UserScriptExecuteRequest{}, fmt.Errorf("invalid script arguments: args[%d] must be a string", i)
+			}
+			var s string
+			if err := json.Unmarshal(trimmed, &s); err != nil {
+				return dto.UserScriptExecuteRequest{}, fmt.Errorf("invalid script arguments: args[%d]: %w", i, err)
+			}
+			parsedArgs = append(parsedArgs, s)
+		}
+	}
+
+	if err := lib.ValidateUserScriptArgs(parsedArgs); err != nil {
+		return dto.UserScriptExecuteRequest{}, err
+	}
+
+	return dto.UserScriptExecuteRequest{
+		Background: rawReq.Background,
+		Wait:       rawReq.Wait,
+		Args:       parsedArgs,
+	}, nil
 }
 
 // handleHardwareFull godoc
@@ -3272,15 +3352,23 @@ func (s *Server) handleDockerSize(w http.ResponseWriter, r *http.Request) {
 // handleDockerUpdate godoc
 //
 //	@Summary		Update a specific container
-//	@Description	Pull latest image and recreate the container with the updated image
+//	@Description	Pull latest image and recreate the container with the updated image. Long pulls clear HTTP write deadlines so synchronous updates complete cleanly.
 //	@Tags			Docker
 //	@Produce		json
-//	@Param			id	path		string						true	"Container ID or name"
-//	@Success		200	{object}	dto.ContainerUpdateResult	"Container update result"
-//	@Failure		400	{object}	dto.Response				"Invalid container reference"
-//	@Failure		500	{object}	dto.Response				"Failed to update container"
+//	@Param			id		path		string						true	"Container ID or name"
+//	@Param			force	query		bool						false	"Recreate container even if the image is unchanged"
+//	@Success		200		{object}	dto.ContainerUpdateResult	"Container update result"
+//	@Failure		400		{object}	dto.Response				"Invalid container reference or configuration"
+//	@Failure		404		{object}	dto.Response				"Container not found"
+//	@Failure		409		{object}	dto.Response				"Container update already in progress"
+//	@Failure		502		{object}	dto.Response				"Upstream registry authentication or pull error"
+//	@Failure		500		{object}	dto.Response				"Failed to update container"
 //	@Router			/docker/{id}/update [post]
 func (s *Server) handleDockerUpdate(w http.ResponseWriter, r *http.Request) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+
 	vars := mux.Vars(r)
 	containerRef := vars["id"]
 
@@ -3301,13 +3389,19 @@ func (s *Server) handleDockerUpdate(w http.ResponseWriter, r *http.Request) {
 
 	result, err := controller.UpdateContainer(containerRef, force)
 	if err != nil {
-		logger.Error("API: Failed to update container %s: %v", containerRef, err)
-		respondJSON(w, http.StatusInternalServerError, dto.Response{
+		status := controllers.HTTPStatusCode(err)
+		msg := controllers.PublicUpdateErrorMessage(err, "Failed to update container")
+		logger.Error("API: Failed to update container %s (status=%d): %v", containerRef, status, err)
+		respondJSON(w, status, dto.Response{
 			Success:   false,
-			Message:   "Failed to update container",
+			Message:   msg,
 			Timestamp: time.Now(),
 		})
 		return
+	}
+
+	if result != nil && (result.Recreated || result.Updated || result.Pulled) {
+		s.TriggerDockerUpdatesRefresh()
 	}
 
 	respondJSON(w, http.StatusOK, result)
@@ -3316,13 +3410,17 @@ func (s *Server) handleDockerUpdate(w http.ResponseWriter, r *http.Request) {
 // handleDockerUpdateAll godoc
 //
 //	@Summary		Update all containers
-//	@Description	Check all containers for updates and update those that have updates available
+//	@Description	Check all containers for updates and update those that have updates available. Long pulls clear HTTP write deadlines so synchronous bulk updates complete cleanly.
 //	@Tags			Docker
 //	@Produce		json
 //	@Success		200	{object}	dto.ContainerBulkUpdateResult	"Bulk update results"
 //	@Failure		500	{object}	dto.Response					"Failed to update containers"
 //	@Router			/docker/update-all [post]
 func (s *Server) handleDockerUpdateAll(w http.ResponseWriter, _ *http.Request) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+
 	logger.Info("API: Updating all containers")
 
 	controller := controllers.NewDockerController()
@@ -3330,13 +3428,19 @@ func (s *Server) handleDockerUpdateAll(w http.ResponseWriter, _ *http.Request) {
 
 	result, err := controller.UpdateAllContainers()
 	if err != nil {
-		logger.Error("API: Failed to update all containers: %v", err)
-		respondJSON(w, http.StatusInternalServerError, dto.Response{
+		status := controllers.HTTPStatusCode(err)
+		msg := controllers.PublicUpdateErrorMessage(err, "Failed to update containers")
+		logger.Error("API: Failed to update all containers (status=%d): %v", status, err)
+		respondJSON(w, status, dto.Response{
 			Success:   false,
-			Message:   "Failed to update containers",
+			Message:   msg,
 			Timestamp: time.Now(),
 		})
 		return
+	}
+
+	if result != nil && (result.Succeeded > 0 || slices.ContainsFunc(result.Results, func(r dto.ContainerUpdateResult) bool { return r.Pulled })) {
+		s.TriggerDockerUpdatesRefresh()
 	}
 
 	respondJSON(w, http.StatusOK, result)
@@ -3666,15 +3770,19 @@ func (s *Server) handleVMRestoreSnapshot(w http.ResponseWriter, r *http.Request)
 // handleDockerLogs godoc
 //
 //	@Summary		Get Docker container logs
-//	@Description	Read stdout/stderr logs from a specific Docker container (equivalent to docker logs)
+//	@Description	Read stdout/stderr logs from a specific Docker container. Supports legacy tail mode and forward-window pagination via until, contains, cursor, and limit.
 //	@Tags			Docker
 //	@Produce		json
 //	@Param			id			path		string				true	"Container ID or name"
-//	@Param			tail		query		int					false	"Number of recent lines (default: 100, max: 5000)"
-//	@Param			since		query		string				false	"Only logs since this timestamp (RFC3339)"
+//	@Param			tail		query		int					false	"Number of recent lines in legacy tail mode (default: 100, max: 5000)"
+//	@Param			since		query		string				false	"Only logs since this timestamp (RFC3339/RFC3339Nano)"
+//	@Param			until		query		string				false	"Forward window end timestamp (RFC3339/RFC3339Nano); enables window mode"
+//	@Param			contains	query		string				false	"Case-sensitive substring filter in forward window mode"
+//	@Param			cursor		query		string				false	"Pagination cursor from previous response next_cursor; enables window mode"
+//	@Param			limit		query		int					false	"Maximum matching lines in forward window mode (default: 100, max: 5000)"
 //	@Param			timestamps	query		bool				false	"Include timestamps in output"
 //	@Success		200			{object}	dto.ContainerLogs	"Container logs"
-//	@Failure		400			{object}	dto.Response		"Invalid container reference"
+//	@Failure		400			{object}	dto.Response		"Invalid container reference or window parameter"
 //	@Failure		500			{object}	dto.Response		"Failed to get logs"
 //	@Router			/docker/{id}/logs [get]
 func (s *Server) handleDockerLogs(w http.ResponseWriter, r *http.Request) {
@@ -3690,18 +3798,68 @@ func (s *Server) handleDockerLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	q := r.URL.Query()
+	since := q.Get("since")
+	until := q.Get("until")
+	contains := q.Get("contains")
+	cursor := q.Get("cursor")
+	limitStr := q.Get("limit")
+	timestamps := q.Get("timestamps") == "true"
+
+	controller := controllers.NewDockerController()
+	defer controller.Close() //nolint:errcheck
+
+	if until != "" || contains != "" || cursor != "" || limitStr != "" {
+		limit := 0
+		if limitStr != "" {
+			v, err := strconv.Atoi(limitStr)
+			if err != nil || v <= 0 {
+				respondJSON(w, http.StatusBadRequest, dto.Response{
+					Success:   false,
+					Message:   "limit must be a positive integer",
+					Timestamp: time.Now(),
+				})
+				return
+			}
+			limit = v
+		}
+		result, err := controller.ContainerLogsWindow(r.Context(), containerRef, controllers.ContainerLogsWindowOptions{
+			Since:      since,
+			Until:      until,
+			Contains:   contains,
+			Cursor:     cursor,
+			Limit:      limit,
+			Timestamps: timestamps,
+		})
+		if err != nil {
+			status := http.StatusInternalServerError
+			msg := err.Error()
+			switch {
+			case containsAnyFold(msg, "invalid", "must not be after"):
+				status = http.StatusBadRequest
+			case containsAnyFold(msg, "not found"):
+				status = http.StatusNotFound
+			default:
+				msg = "Failed to get container logs"
+			}
+			logger.Error("API: Failed to get windowed logs for container %s: %v", containerRef, err)
+			respondJSON(w, status, dto.Response{
+				Success:   false,
+				Message:   msg,
+				Timestamp: time.Now(),
+			})
+			return
+		}
+		respondJSON(w, http.StatusOK, result)
+		return
+	}
+
 	tail := 100
-	if tailStr := r.URL.Query().Get("tail"); tailStr != "" {
+	if tailStr := q.Get("tail"); tailStr != "" {
 		if v, err := strconv.Atoi(tailStr); err == nil && v > 0 {
 			tail = v
 		}
 	}
-
-	since := r.URL.Query().Get("since")
-	timestamps := r.URL.Query().Get("timestamps") == "true"
-
-	controller := controllers.NewDockerController()
-	defer controller.Close() //nolint:errcheck
 
 	result, err := controller.ContainerLogs(containerRef, tail, since, timestamps)
 	if err != nil {
@@ -3715,6 +3873,99 @@ func (s *Server) handleDockerLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respondJSON(w, http.StatusOK, result)
+}
+
+// handleDockerAttachNetwork godoc
+//
+//	@Summary		Attach a container to an existing Docker network
+//	@Description	Connect an existing Docker container to an existing Docker network with optional gateway priority (nonzero requires Docker Engine API >= 1.48). Requires confirm=true.
+//	@Tags			Docker
+//	@Accept			json
+//	@Produce		json
+//	@Param			id		path		string								true	"Container ID or name"
+//	@Param			request	body		dto.ContainerNetworkAttachRequest	true	"Target network, optional gw_priority, and confirm=true"
+//	@Success		200		{object}	dto.Response						"Network attachment verified (data contains ContainerNetworkAttachResult)"
+//	@Failure		400		{object}	dto.Response						"Invalid request, missing confirmation, or unsupported Docker API version"
+//	@Failure		404		{object}	dto.Response						"Container or network not found"
+//	@Failure		409		{object}	dto.Response						"Network already attached or operation in progress"
+//	@Failure		500		{object}	dto.Response						"Failed to attach network"
+//	@Router			/docker/{id}/networks/attach [post]
+func (s *Server) handleDockerAttachNetwork(w http.ResponseWriter, r *http.Request) {
+	vars := mux.Vars(r)
+	containerRef := vars["id"]
+
+	if err := lib.ValidateContainerRef(containerRef); err != nil {
+		respondJSON(w, http.StatusBadRequest, dto.Response{
+			Success:   false,
+			Message:   err.Error(),
+			Timestamp: time.Now(),
+		})
+		return
+	}
+
+	var req dto.ContainerNetworkAttachRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		respondJSON(w, http.StatusBadRequest, dto.Response{
+			Success:   false,
+			Message:   fmt.Sprintf("Invalid request body: %v", err),
+			Timestamp: time.Now(),
+		})
+		return
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		respondJSON(w, http.StatusBadRequest, dto.Response{
+			Success:   false,
+			Message:   "Invalid request body: unexpected trailing data",
+			Timestamp: time.Now(),
+		})
+		return
+	}
+
+	if !req.Confirm {
+		respondJSON(w, http.StatusBadRequest, dto.Response{
+			Success:   false,
+			Message:   "confirm must be set to true to attach a container to a Docker network",
+			Timestamp: time.Now(),
+		})
+		return
+	}
+
+	controller := controllers.NewDockerController()
+	defer controller.Close() //nolint:errcheck
+
+	result, err := controller.AttachNetwork(r.Context(), containerRef, req.Network, req.GwPriority)
+	if err != nil {
+		status := controllers.HTTPStatusCode(err)
+		msg := controllers.PublicUpdateErrorMessage(err, "Failed to attach container network")
+		logger.Error("API: Failed to attach network %q to container %s (status=%d): %v", req.Network, containerRef, status, err)
+		respondJSON(w, status, dto.Response{
+			Success:   false,
+			Message:   msg,
+			Timestamp: time.Now(),
+		})
+		return
+	}
+
+	s.TriggerDockerRefresh()
+	respondJSON(w, http.StatusOK, dto.Response{
+		Success:   true,
+		Message:   result.Message,
+		Data:      result,
+		Timestamp: result.Timestamp,
+	})
+}
+
+func containsAnyFold(s string, substrs ...string) bool {
+	lower := strings.ToLower(s)
+	for _, sub := range substrs {
+		if strings.Contains(lower, strings.ToLower(sub)) {
+			return true
+		}
+	}
+	return false
 }
 
 // ===== Service Management Handlers =====
@@ -3814,23 +4065,31 @@ func (s *Server) handleServiceList(w http.ResponseWriter, _ *http.Request) {
 // handleProcessList godoc
 //
 //	@Summary		List running processes
-//	@Description	Get all running processes on the Unraid server
+//	@Description	Get running processes on the Unraid server with optional server-side filtering, pagination, and compact projection
 //	@Tags			System
 //	@Produce		json
-//	@Param			sort_by	query		string				false	"Sort by: cpu, memory, or pid (default: cpu)"
-//	@Param			limit	query		int					false	"Max processes to return (default: 50)"
+//	@Param			sort_by	query		string				false	"Sort by: cpu, memory, pid, or name (default: cpu)"
+//	@Param			limit	query		int					false	"Max processes to return (default: 50, max: 500)"
+//	@Param			offset	query		int					false	"Zero-based pagination offset (default: 0)"
+//	@Param			name	query		string				false	"Case-insensitive substring filter matched against process command"
+//	@Param			command	query		string				false	"Case-insensitive substring filter matched against process command"
+//	@Param			pid		query		int					false	"Exact process ID filter"
+//	@Param			user	query		string				false	"Exact username filter"
+//	@Param			compact	query		bool				false	"Compact output (pid, user, cpu_percent, memory_percent, command); defaults to true when filtering"
 //	@Success		200		{object}	dto.ProcessList		"Process list"
+//	@Failure		400		{object}	dto.Response		"Invalid query parameter"
 //	@Failure		500		{object}	dto.Response		"Failed to list processes"
 //	@Router			/processes [get]
 func (s *Server) handleProcessList(w http.ResponseWriter, r *http.Request) {
-	sortBy := r.URL.Query().Get("sort_by")
+	q := r.URL.Query()
+	sortBy := q.Get("sort_by")
 	if sortBy == "" {
 		sortBy = "cpu"
 	}
 
 	limit := 50
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if parsed, err := fmt.Sscanf(l, "%d", &limit); parsed != 1 || err != nil {
+	if l := q.Get("limit"); l != "" {
+		if parsed, err := fmt.Sscanf(l, "%d", &limit); parsed != 1 || err != nil || limit <= 0 {
 			limit = 50
 		}
 	}
@@ -3838,9 +4097,70 @@ func (s *Server) handleProcessList(w http.ResponseWriter, r *http.Request) {
 		limit = 500
 	}
 
+	offset := 0
+	if o := q.Get("offset"); o != "" {
+		parsed, err := strconv.Atoi(o)
+		if err != nil || parsed < 0 {
+			respondJSON(w, http.StatusBadRequest, dto.Response{
+				Success:   false,
+				Message:   "offset must be a non-negative integer",
+				Timestamp: time.Now(),
+			})
+			return
+		}
+		offset = parsed
+	}
+
+	var pidPtr *int
+	if p := q.Get("pid"); p != "" {
+		parsed, err := strconv.Atoi(p)
+		if err != nil || parsed <= 0 {
+			respondJSON(w, http.StatusBadRequest, dto.Response{
+				Success:   false,
+				Message:   "pid must be a positive integer",
+				Timestamp: time.Now(),
+			})
+			return
+		}
+		pidPtr = &parsed
+	}
+
+	var compactPtr *bool
+	if c := q.Get("compact"); c != "" {
+		parsed, err := strconv.ParseBool(c)
+		if err != nil {
+			respondJSON(w, http.StatusBadRequest, dto.Response{
+				Success:   false,
+				Message:   "compact must be a boolean",
+				Timestamp: time.Now(),
+			})
+			return
+		}
+		compactPtr = &parsed
+	}
+
+	opts := dto.ProcessListOptions{
+		SortBy:  sortBy,
+		Name:    q.Get("name"),
+		Command: q.Get("command"),
+		PID:     pidPtr,
+		User:    q.Get("user"),
+		Offset:  offset,
+		Limit:   limit,
+		Compact: compactPtr,
+	}
+
 	controller := controllers.NewProcessController()
-	result, err := controller.ListProcesses(sortBy, limit)
+	result, err := controller.ListProcessesWithOptions(opts)
 	if err != nil {
+		if errors.Is(err, controllers.ErrInvalidProcessQuery) {
+			respondJSON(w, http.StatusBadRequest, dto.Response{
+				Success:   false,
+				Message:   err.Error(),
+				Timestamp: time.Now(),
+			})
+			return
+		}
 		logger.Error("API: Failed to list processes: %v", err)
 		respondJSON(w, http.StatusInternalServerError, dto.Response{
 			Success:   false,

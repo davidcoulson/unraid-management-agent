@@ -1258,6 +1258,327 @@ const docTemplate = `{
                 }
             }
         },
+        "/community-applications": {
+            "get": {
+                "description": "Search the host's filtered Community Applications Docker catalog",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Community Applications"
+                ],
+                "summary": "Search Community Applications",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Search term (maximum 256 bytes)",
+                        "name": "q",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.SearchResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "501": {
+                        "description": "Not Implemented",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/community-applications/install-attempts/{id}": {
+            "get": {
+                "description": "Return durable progress or the final install result, including any cleanup details after recovery.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Community Applications"
+                ],
+                "summary": "Get a Community Applications install attempt",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Install attempt ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Attempt"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/community-applications/install-plans": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Resolve exact effective settings and an image digest without installing",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Community Applications"
+                ],
+                "summary": "Prepare a Community Applications install",
+                "parameters": [
+                    {
+                        "description": "Listing and declared overrides",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.PrepareRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Preview"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "501": {
+                        "description": "Not Implemented",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/community-applications/install-plans/{id}/confirm": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Claim one approved plan and return its durable attempt. Repeat the same approval to retrieve the original attempt.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Community Applications"
+                ],
+                "summary": "Confirm a Community Applications install",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Pending install plan ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Exact approval token from the reviewed preview",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.ConfirmRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Attempt"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "Gone",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/community-applications/{reference}": {
+            "get": {
+                "description": "Show the exact listing's editable fields and known install eligibility issues",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Community Applications"
+                ],
+                "summary": "Inspect a Community Applications listing",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Listing reference from search",
+                        "name": "reference",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Inspection"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "501": {
+                        "description": "Not Implemented",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/communityapps.Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/cpu/governor": {
             "post": {
                 "description": "Set the CPU scaling governor for all cores (e.g. performance, powersave)",
@@ -1590,7 +1911,7 @@ const docTemplate = `{
         },
         "/docker/update-all": {
             "post": {
-                "description": "Check all containers for updates and update those that have updates available",
+                "description": "Check all containers for updates and update those that have updates available. Long pulls clear HTTP write deadlines so synchronous bulk updates complete cleanly.",
                 "produces": [
                     "application/json"
                 ],
@@ -1662,7 +1983,7 @@ const docTemplate = `{
         },
         "/docker/{id}": {
             "get": {
-                "description": "Read information about a specific Docker container by ID or name",
+                "description": "Resolve the live Docker container by ID or name and show its native catalog link when available",
                 "produces": [
                     "application/json"
                 ],
@@ -1683,11 +2004,17 @@ const docTemplate = `{
                     "200": {
                         "description": "Container information",
                         "schema": {
-                            "$ref": "#/definitions/dto.ContainerInfo"
+                            "$ref": "#/definitions/dto.ContainerDetail"
                         }
                     },
                     "404": {
                         "description": "Container not found",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Docker container information unavailable",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
@@ -1791,7 +2118,7 @@ const docTemplate = `{
         },
         "/docker/{id}/logs": {
             "get": {
-                "description": "Read stdout/stderr logs from a specific Docker container (equivalent to docker logs)",
+                "description": "Read stdout/stderr logs from a specific Docker container. Supports legacy tail mode and forward-window pagination via until, contains, cursor, and limit.",
                 "produces": [
                     "application/json"
                 ],
@@ -1809,14 +2136,38 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "Number of recent lines (default: 100, max: 5000)",
+                        "description": "Number of recent lines in legacy tail mode (default: 100, max: 5000)",
                         "name": "tail",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "Only logs since this timestamp (RFC3339)",
+                        "description": "Only logs since this timestamp (RFC3339/RFC3339Nano)",
                         "name": "since",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Forward window end timestamp (RFC3339/RFC3339Nano); enables window mode",
+                        "name": "until",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Case-sensitive substring filter in forward window mode",
+                        "name": "contains",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Pagination cursor from previous response next_cursor; enables window mode",
+                        "name": "cursor",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Maximum matching lines in forward window mode (default: 100, max: 5000)",
+                        "name": "limit",
                         "in": "query"
                     },
                     {
@@ -1834,13 +2185,78 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid container reference",
+                        "description": "Invalid container reference or window parameter",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
                     },
                     "500": {
                         "description": "Failed to get logs",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/docker/{id}/networks/attach": {
+            "post": {
+                "description": "Connect an existing Docker container to an existing Docker network with optional gateway priority (nonzero requires Docker Engine API \u003e= 1.48). Requires confirm=true.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Docker"
+                ],
+                "summary": "Attach a container to an existing Docker network",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Container ID or name",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Target network, optional gw_priority, and confirm=true",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.ContainerNetworkAttachRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Network attachment verified (data contains ContainerNetworkAttachResult)",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request, missing confirmation, or unsupported Docker API version",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Container or network not found",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Network already attached or operation in progress",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to attach network",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
@@ -2149,7 +2565,7 @@ const docTemplate = `{
         },
         "/docker/{id}/update": {
             "post": {
-                "description": "Pull latest image and recreate the container with the updated image",
+                "description": "Pull latest image and recreate the container with the updated image. Long pulls clear HTTP write deadlines so synchronous updates complete cleanly.",
                 "produces": [
                     "application/json"
                 ],
@@ -2164,6 +2580,12 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Recreate container even if the image is unchanged",
+                        "name": "force",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -2174,13 +2596,31 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid container reference",
+                        "description": "Invalid container reference or configuration",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Container not found",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Container update already in progress",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
                     },
                     "500": {
                         "description": "Failed to update container",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "Upstream registry authentication or pull error",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
@@ -3937,7 +4377,7 @@ const docTemplate = `{
         },
         "/processes": {
             "get": {
-                "description": "Get all running processes on the Unraid server",
+                "description": "Get running processes on the Unraid server with optional server-side filtering, pagination, and compact projection",
                 "produces": [
                     "application/json"
                 ],
@@ -3948,14 +4388,50 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Sort by: cpu, memory, or pid (default: cpu)",
+                        "description": "Sort by: cpu, memory, pid, or name (default: cpu)",
                         "name": "sort_by",
                         "in": "query"
                     },
                     {
                         "type": "integer",
-                        "description": "Max processes to return (default: 50)",
+                        "description": "Max processes to return (default: 50, max: 500)",
                         "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Zero-based pagination offset (default: 0)",
+                        "name": "offset",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Case-insensitive substring filter matched against process command",
+                        "name": "name",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Case-insensitive substring filter matched against process command",
+                        "name": "command",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Exact process ID filter",
+                        "name": "pid",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact username filter",
+                        "name": "user",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Compact output (pid, user, cpu_percent, memory_percent, command); defaults to true when filtering",
+                        "name": "compact",
                         "in": "query"
                     }
                 ],
@@ -3964,6 +4440,12 @@ const docTemplate = `{
                         "description": "Process list",
                         "schema": {
                             "$ref": "#/definitions/dto.ProcessList"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid query parameter",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
                         }
                     },
                     "500": {
@@ -5045,7 +5527,7 @@ const docTemplate = `{
         },
         "/user-scripts/{name}/execute": {
             "post": {
-                "description": "Run a user script by name",
+                "description": "Run a user script by name with optional execution mode and positional arguments passed directly via argv without shell interpolation",
                 "consumes": [
                     "application/json"
                 ],
@@ -5065,7 +5547,7 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "Execution options",
+                        "description": "Execution options and optional positional args",
                         "name": "options",
                         "in": "body",
                         "schema": {
@@ -5076,6 +5558,12 @@ const docTemplate = `{
                 "responses": {
                     "200": {
                         "description": "Execution result",
+                        "schema": {
+                            "$ref": "#/definitions/dto.UserScriptExecuteResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid script name, malformed body, unknown fields, or invalid args",
                         "schema": {
                             "$ref": "#/definitions/dto.UserScriptExecuteResponse"
                         }
@@ -5904,6 +6392,440 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "unraid_version": {
+                    "type": "string"
+                }
+            }
+        },
+        "communityapps.Attempt": {
+            "type": "object",
+            "properties": {
+                "attempt_id": {
+                    "type": "string"
+                },
+                "cleanup_details": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/communityapps.CleanupIssue"
+                    }
+                },
+                "cleanup_failures": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "configuration": {
+                    "$ref": "#/definitions/communityapps.Configuration"
+                },
+                "container_id": {
+                    "type": "string"
+                },
+                "phase": {
+                    "type": "string"
+                },
+                "problem": {
+                    "$ref": "#/definitions/communityapps.Problem"
+                },
+                "state": {
+                    "$ref": "#/definitions/communityapps.AttemptState"
+                }
+            }
+        },
+        "communityapps.AttemptState": {
+            "type": "string",
+            "enum": [
+                "pending",
+                "running",
+                "succeeded",
+                "failed"
+            ],
+            "x-enum-varnames": [
+                "AttemptPending",
+                "AttemptRunning",
+                "AttemptSucceeded",
+                "AttemptFailed"
+            ]
+        },
+        "communityapps.Bridge": {
+            "type": "object",
+            "properties": {
+                "driver": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "internal": {
+                    "type": "boolean"
+                },
+                "ipv4": {
+                    "type": "boolean"
+                },
+                "ipv6": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "communityapps.CleanupIssue": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "container_id": {
+                    "type": "string"
+                },
+                "ownership_verified": {
+                    "type": "boolean"
+                },
+                "resource": {
+                    "type": "string"
+                },
+                "template_file": {
+                    "type": "string"
+                }
+            }
+        },
+        "communityapps.ConfigKind": {
+            "type": "string",
+            "enum": [
+                "port",
+                "path",
+                "environment"
+            ],
+            "x-enum-varnames": [
+                "ConfigPort",
+                "ConfigPath",
+                "ConfigEnvironment"
+            ]
+        },
+        "communityapps.Configuration": {
+            "type": "object",
+            "properties": {
+                "digest": {
+                    "type": "string"
+                },
+                "environment": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/communityapps.EnvironmentField"
+                    }
+                },
+                "image": {
+                    "type": "string"
+                },
+                "listing": {
+                    "$ref": "#/definitions/communityapps.Listing"
+                },
+                "mounts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/communityapps.Mount"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "network": {
+                    "$ref": "#/definitions/communityapps.Bridge"
+                },
+                "pids_limit": {
+                    "type": "integer"
+                },
+                "ports": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/communityapps.PortBinding"
+                    }
+                },
+                "privileged": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "communityapps.ConfirmRequest": {
+            "type": "object",
+            "properties": {
+                "approval_token": {
+                    "type": "string"
+                }
+            }
+        },
+        "communityapps.EnvironmentField": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "set": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "communityapps.Inspection": {
+            "type": "object",
+            "properties": {
+                "ca_version": {
+                    "type": "string"
+                },
+                "eligibility_issues": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/communityapps.TemplateField"
+                    }
+                },
+                "listing": {
+                    "$ref": "#/definitions/communityapps.Listing"
+                },
+                "network": {
+                    "type": "string"
+                },
+                "onboarding_accepted": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "communityapps.Listing": {
+            "type": "object",
+            "properties": {
+                "image": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "publisher": {
+                    "type": "string"
+                },
+                "reference": {
+                    "type": "string"
+                },
+                "variant": {
+                    "type": "string"
+                }
+            }
+        },
+        "communityapps.Mount": {
+            "type": "object",
+            "properties": {
+                "create_directory": {
+                    "type": "boolean"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "shared": {
+                    "type": "boolean"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "target": {
+                    "type": "string"
+                }
+            }
+        },
+        "communityapps.PathOverride": {
+            "type": "object",
+            "properties": {
+                "allow_shared": {
+                    "type": "boolean"
+                },
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "communityapps.PortBinding": {
+            "type": "object",
+            "properties": {
+                "bind_address": {
+                    "type": "string"
+                },
+                "container_port": {
+                    "type": "integer"
+                },
+                "host_port": {
+                    "type": "integer"
+                },
+                "protocol": {
+                    "type": "string"
+                }
+            }
+        },
+        "communityapps.PortOverride": {
+            "type": "object",
+            "properties": {
+                "bind_address": {
+                    "type": "string"
+                },
+                "host_port": {
+                    "type": "integer"
+                }
+            }
+        },
+        "communityapps.PrepareRequest": {
+            "type": "object",
+            "properties": {
+                "environment": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "network": {
+                    "type": "string"
+                },
+                "paths": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/communityapps.PathOverride"
+                    }
+                },
+                "ports": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "$ref": "#/definitions/communityapps.PortOverride"
+                    }
+                },
+                "reference": {
+                    "type": "string"
+                }
+            }
+        },
+        "communityapps.Preview": {
+            "type": "object",
+            "properties": {
+                "approval_token": {
+                    "type": "string"
+                },
+                "digest": {
+                    "type": "string"
+                },
+                "eligible": {
+                    "type": "boolean"
+                },
+                "environment": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/communityapps.EnvironmentField"
+                    }
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "image": {
+                    "type": "string"
+                },
+                "issues": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "listing": {
+                    "$ref": "#/definitions/communityapps.Listing"
+                },
+                "mounts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/communityapps.Mount"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "network": {
+                    "$ref": "#/definitions/communityapps.Bridge"
+                },
+                "pids_limit": {
+                    "type": "integer"
+                },
+                "plan_id": {
+                    "type": "string"
+                },
+                "ports": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/communityapps.PortBinding"
+                    }
+                },
+                "privileged": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "communityapps.Problem": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
+        "communityapps.SearchResult": {
+            "type": "object",
+            "properties": {
+                "ca_version": {
+                    "type": "string"
+                },
+                "listings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/communityapps.Listing"
+                    }
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "communityapps.TemplateField": {
+            "type": "object",
+            "properties": {
+                "default": {
+                    "type": "string"
+                },
+                "has_default": {
+                    "type": "boolean"
+                },
+                "has_value": {
+                    "type": "boolean"
+                },
+                "kind": {
+                    "$ref": "#/definitions/communityapps.ConfigKind"
+                },
+                "masked": {
+                    "type": "boolean"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "required": {
+                    "type": "boolean"
+                },
+                "target": {
+                    "type": "string"
+                },
+                "value": {
                     "type": "string"
                 }
             }
@@ -6895,9 +7817,216 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.ContainerDetail": {
+            "type": "object",
+            "properties": {
+                "catalog_link": {
+                    "description": "CatalogLink comes from the native Unraid user template. Omitted means unknown.",
+                    "type": "string",
+                    "example": "https://example.com/templates/plex.xml"
+                },
+                "compose_config_files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "compose_project": {
+                    "description": "Compose metadata — populated exclusively from com.docker.compose.* labels.",
+                    "type": "string",
+                    "example": "media"
+                },
+                "compose_service": {
+                    "type": "string",
+                    "example": "plex"
+                },
+                "compose_working_dir": {
+                    "type": "string",
+                    "example": "/boot/config/plugins/compose.manager/projects/media"
+                },
+                "configured_memory_limit_bytes": {
+                    "description": "ConfiguredMemoryLimit is the Docker hard cap in bytes. Zero means unlimited.\nOmitted means unavailable. MemoryLimit remains the live statistics denominator.",
+                    "type": "integer",
+                    "example": 536870912
+                },
+                "cpu_percent": {
+                    "type": "number",
+                    "example": 5.2
+                },
+                "health": {
+                    "description": "Health describes the live runtime health state of the container when inspected.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.ContainerHealthStatus"
+                        }
+                    ]
+                },
+                "id": {
+                    "type": "string",
+                    "example": "abc123def456"
+                },
+                "image": {
+                    "type": "string",
+                    "example": "plexinc/pms-docker:latest"
+                },
+                "ip_address": {
+                    "type": "string",
+                    "example": "172.17.0.2"
+                },
+                "mac_address": {
+                    "description": "Container MAC (Docker 29 / Unraid 7.3 fixed-MAC support)",
+                    "type": "string",
+                    "example": "02:42:ac:11:00:02"
+                },
+                "memory_display": {
+                    "type": "string",
+                    "example": "1 GiB / 8 GiB"
+                },
+                "memory_limit_bytes": {
+                    "type": "integer",
+                    "example": 8589934592
+                },
+                "memory_percent": {
+                    "type": "number",
+                    "example": 12.5
+                },
+                "memory_usage_bytes": {
+                    "type": "integer",
+                    "example": 1073741824
+                },
+                "memory_usage_mb": {
+                    "type": "number",
+                    "example": 1024
+                },
+                "name": {
+                    "type": "string",
+                    "example": "plex"
+                },
+                "network_mode": {
+                    "type": "string",
+                    "example": "bridge"
+                },
+                "network_rx_bytes": {
+                    "type": "integer",
+                    "example": 104857600
+                },
+                "network_rx_bytes_per_sec": {
+                    "type": "number",
+                    "example": 1024
+                },
+                "network_tx_bytes": {
+                    "type": "integer",
+                    "example": 52428800
+                },
+                "network_tx_bytes_per_sec": {
+                    "type": "number",
+                    "example": 512
+                },
+                "networks": {
+                    "description": "Networks lists running-container attachments in network-name order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.ContainerNetworkAttachment"
+                    }
+                },
+                "port_mappings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "ports": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.PortMapping"
+                    }
+                },
+                "restart_count": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "restart_policy": {
+                    "type": "string",
+                    "example": "unless-stopped"
+                },
+                "source_status": {
+                    "$ref": "#/definitions/dto.SourceStatus"
+                },
+                "state": {
+                    "type": "string",
+                    "example": "running"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "Up 2 days"
+                },
+                "timestamp": {
+                    "type": "string"
+                },
+                "update_available": {
+                    "description": "null when not yet checked / registry unreachable (field omitted in JSON)",
+                    "type": "boolean"
+                },
+                "update_checked": {
+                    "type": "string"
+                },
+                "update_status": {
+                    "description": "Update status — populated by merging the DockerUpdate collector's cache at read time.",
+                    "type": "string",
+                    "example": "up_to_date"
+                },
+                "uptime": {
+                    "type": "string",
+                    "example": "2 days"
+                },
+                "version": {
+                    "type": "string",
+                    "example": "1.40.1"
+                },
+                "volume_mappings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.VolumeMapping"
+                    }
+                }
+            }
+        },
+        "dto.ContainerHealthStatus": {
+            "type": "object",
+            "properties": {
+                "failing_streak": {
+                    "type": "integer"
+                },
+                "last_check": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.ContainerInfo": {
             "type": "object",
             "properties": {
+                "compose_config_files": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "compose_project": {
+                    "description": "Compose metadata — populated exclusively from com.docker.compose.* labels.",
+                    "type": "string",
+                    "example": "media"
+                },
+                "compose_service": {
+                    "type": "string",
+                    "example": "plex"
+                },
+                "compose_working_dir": {
+                    "type": "string",
+                    "example": "/boot/config/plugins/compose.manager/projects/media"
+                },
                 "configured_memory_limit_bytes": {
                     "description": "ConfiguredMemoryLimit is the Docker hard cap in bytes. Zero means unlimited.\nOmitted means unavailable. MemoryLimit remains the live statistics denominator.",
                     "type": "integer",
@@ -7048,11 +8177,17 @@ const docTemplate = `{
                     "type": "string",
                     "example": "plex"
                 },
+                "contains": {
+                    "type": "string"
+                },
                 "line_count": {
                     "type": "integer",
                     "example": 100
                 },
                 "logs": {
+                    "type": "string"
+                },
+                "next_cursor": {
                     "type": "string"
                 },
                 "since": {
@@ -7061,12 +8196,37 @@ const docTemplate = `{
                 },
                 "timestamp": {
                     "type": "string"
+                },
+                "truncated": {
+                    "type": "boolean"
+                },
+                "until": {
+                    "type": "string",
+                    "example": "2026-02-17T01:00:00Z"
+                }
+            }
+        },
+        "dto.ContainerNetworkAttachRequest": {
+            "type": "object",
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                },
+                "gw_priority": {
+                    "type": "integer"
+                },
+                "network": {
+                    "type": "string"
                 }
             }
         },
         "dto.ContainerNetworkAttachment": {
             "type": "object",
             "properties": {
+                "gw_priority": {
+                    "type": "integer",
+                    "example": -1
+                },
                 "ip_address": {
                     "type": "string",
                     "example": "172.17.0.2"
@@ -7174,9 +8334,24 @@ const docTemplate = `{
                     "type": "string",
                     "example": "plex"
                 },
+                "current_image_id": {
+                    "type": "string"
+                },
+                "decision": {
+                    "type": "string"
+                },
+                "dry_run": {
+                    "type": "boolean"
+                },
+                "expected_digest": {
+                    "type": "string"
+                },
                 "image": {
                     "type": "string",
                     "example": "plexinc/pms-docker:latest"
+                },
+                "image_changed": {
+                    "type": "boolean"
                 },
                 "message": {
                     "type": "string",
@@ -7185,12 +8360,27 @@ const docTemplate = `{
                 "new_digest": {
                     "type": "string"
                 },
+                "platform": {
+                    "type": "string"
+                },
                 "previous_digest": {
+                    "type": "string"
+                },
+                "pulled": {
+                    "type": "boolean"
+                },
+                "reason": {
                     "type": "string"
                 },
                 "recreated": {
                     "type": "boolean",
                     "example": true
+                },
+                "resolved_digest": {
+                    "type": "string"
+                },
+                "target_image_id": {
+                    "type": "string"
                 },
                 "timestamp": {
                     "type": "string"
@@ -8193,6 +9383,11 @@ const docTemplate = `{
                     "type": "string",
                     "example": "CPU Fan"
                 },
+                "pci_id": {
+                    "description": "full PCI ID of the GPU when role is \"gpu\"",
+                    "type": "string",
+                    "example": "0000:04:00.0"
+                },
                 "pwm_percent": {
                     "type": "integer",
                     "example": 71
@@ -8200,6 +9395,11 @@ const docTemplate = `{
                 "pwm_value": {
                     "type": "integer",
                     "example": 180
+                },
+                "role": {
+                    "description": "\"gpu\" for a fan on a display-class PCI device (a discrete GPU)",
+                    "type": "string",
+                    "example": "gpu"
                 },
                 "rpm": {
                     "type": "integer",
@@ -8230,6 +9430,16 @@ const docTemplate = `{
                 "name": {
                     "type": "string",
                     "example": "CPU Fan"
+                },
+                "pci_id": {
+                    "description": "PCIID is the full PCI ID of the GPU when Role is \"gpu\".",
+                    "type": "string",
+                    "example": "0000:04:00.0"
+                },
+                "role": {
+                    "description": "Role is \"gpu\" for a fan on a display-class PCI device (a discrete GPU).",
+                    "type": "string",
+                    "example": "gpu"
                 },
                 "rpm": {
                     "type": "integer",
@@ -8504,6 +9714,12 @@ const docTemplate = `{
                     "description": "Globally unique GPU index across all vendors (Intel → NVIDIA → AMD order)",
                     "type": "integer",
                     "example": 0
+                },
+                "memory_temperature_celsius": {
+                    "description": "VRAM temperature from the hwmon of the GPU's PCI device. Null when not measured.",
+                    "type": "number",
+                    "x-nullable": true,
+                    "example": 50
                 },
                 "memory_total_bytes": {
                     "description": "Null when not measured.",
@@ -10962,6 +12178,22 @@ const docTemplate = `{
         "dto.ProcessList": {
             "type": "object",
             "properties": {
+                "compact": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "has_more": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "limit": {
+                    "type": "integer",
+                    "example": 50
+                },
+                "offset": {
+                    "type": "integer",
+                    "example": 0
+                },
                 "processes": {
                     "type": "array",
                     "items": {
@@ -12816,6 +14048,12 @@ const docTemplate = `{
         "dto.UserScriptExecuteRequest": {
             "type": "object",
             "properties": {
+                "args": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "background": {
                     "type": "boolean"
                 },
@@ -12827,8 +14065,17 @@ const docTemplate = `{
         "dto.UserScriptExecuteResponse": {
             "type": "object",
             "properties": {
+                "args": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "error": {
                     "type": "string"
+                },
+                "exit_code": {
+                    "type": "integer"
                 },
                 "message": {
                     "type": "string"
@@ -12838,6 +14085,9 @@ const docTemplate = `{
                 },
                 "pid": {
                     "type": "integer"
+                },
+                "script_name": {
+                    "type": "string"
                 },
                 "success": {
                     "type": "boolean"

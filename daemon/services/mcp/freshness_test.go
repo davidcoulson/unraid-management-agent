@@ -196,6 +196,10 @@ func TestToolUpdateCollectorInterval_DynamicModeConflict(t *testing.T) {
 // toolsWithoutCollectors are the read-only tools that serve no cached
 // collector data, so calls neither refresh nor record demand.
 var toolsWithoutCollectors = map[string]bool{
+	"search_community_applications":     true,
+	"inspect_community_application":     true,
+	"get_community_app_install_attempt": true,
+
 	"agent_get_memory":         true,
 	"agent_get_session":        true,
 	"agent_list_sessions":      true,
@@ -205,6 +209,7 @@ var toolsWithoutCollectors = map[string]bool{
 	"get_alert_rule":           true,
 	"get_alert_status":         true,
 	"get_collector_status":     true,
+	"get_container_config":     true,
 	"get_container_logs":       true,
 	"get_container_size":       true,
 	"get_disk_settings":        true,
@@ -223,6 +228,7 @@ var toolsWithoutCollectors = map[string]bool{
 	"get_share_config":         true,
 	"get_syslog":               true,
 	"get_system_settings":      true,
+	"get_user_script":          true,
 	"get_vm_settings":          true,
 	"list_alert_rules":         true,
 	"list_alert_templates":     true,

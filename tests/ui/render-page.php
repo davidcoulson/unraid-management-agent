@@ -34,6 +34,12 @@ if ($count !== 1) {
     exit(1);
 }
 
+$mqttTopicsFile = dirname(realpath($page)) . '/include/mqtt-topics.php';
+$body = preg_replace('/^\$mqtt_topics_file = .*;$/m', '$mqtt_topics_file = ' . var_export($mqttTopicsFile, true) . ';', $body);
+
+// Match the English locale's _(...)_ substitutions in Dynamix's parse_text.
+$body = preg_replace('/_\((.+?)\)_/m', '$1', $body);
+
 $tmp = tempnam(sys_get_temp_dir(), 'uma-page-');
 file_put_contents($tmp, $body);
 ob_start();

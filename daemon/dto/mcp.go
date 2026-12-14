@@ -26,7 +26,29 @@ type MCPContainerActionArgs struct {
 
 // MCPContainerListArgs represents arguments for listing containers.
 type MCPContainerListArgs struct {
-	State string `json:"state,omitempty" jsonschema:"Filter containers by state: running, stopped, or all (default: all)"`
+	State          string `json:"state,omitempty" jsonschema:"Filter containers by state: running, stopped, or all (default: all)"`
+	ComposeProject string `json:"compose_project,omitempty" jsonschema:"Filter containers belonging to the exact Docker Compose project name"`
+	GroupByCompose bool   `json:"group_by_compose,omitempty" jsonschema:"When true, group containers by Docker Compose project and separate standalone containers"`
+}
+
+// MCPContainerConfigArgs represents arguments for get_container_config.
+type MCPContainerConfigArgs struct {
+	ContainerID    string `json:"container_id" jsonschema:"required,The Docker container ID or name"`
+	IncludeSecrets bool   `json:"include_secrets,omitempty" jsonschema:"Set to true to return raw unredacted environment variable values instead of redacting secret-like keys"`
+}
+
+// MCPDockerComposeRecreateArgs represents arguments for docker_compose_recreate.
+type MCPDockerComposeRecreateArgs struct {
+	ContainerID string `json:"container_id" jsonschema:"required,The Docker container ID or name of a Compose-managed container"`
+	Confirm     bool   `json:"confirm" jsonschema:"required,Must be set to true to confirm recreating the container from its Compose definition"`
+}
+
+// MCPContainerNetworkAttachArgs represents arguments for attach_container_network.
+type MCPContainerNetworkAttachArgs struct {
+	ContainerID string `json:"container_id" jsonschema:"required,The Docker container ID or name"`
+	Network     string `json:"network" jsonschema:"required,The existing Docker network name or ID to attach"`
+	GwPriority  *int   `json:"gw_priority,omitempty" jsonschema:"Optional gateway priority (e.g. -1 for secondary networks); nonzero values require Docker Engine API >= 1.48"`
+	Confirm     bool   `json:"confirm" jsonschema:"required,Must be set to true to confirm attaching the container to the network"`
 }
 
 // MCPSetAutostartArgs represents arguments for the set_container_autostart tool.
@@ -90,10 +112,16 @@ type MCPZFSPoolArgs struct {
 	PoolName string `json:"pool_name,omitempty" jsonschema:"The name of a specific ZFS pool"`
 }
 
+// MCPUserScriptGetArgs represents arguments for reading a user script's contents and metadata.
+type MCPUserScriptGetArgs struct {
+	ScriptName string `json:"script_name" jsonschema:"required,The name of the user script to inspect"`
+}
+
 // MCPUserScriptArgs represents arguments for user script execution.
 type MCPUserScriptArgs struct {
-	ScriptName string `json:"script_name" jsonschema:"The name of the user script to execute"`
-	Confirm    bool   `json:"confirm" jsonschema:"Must be set to true to confirm script execution"`
+	ScriptName string   `json:"script_name" jsonschema:"The name of the user script to execute"`
+	Args       []string `json:"args,omitempty" jsonschema:"Optional ordered positional arguments ($1, $2, ...) passed verbatim without shell interpolation"`
+	Confirm    bool     `json:"confirm" jsonschema:"Must be set to true to confirm script execution"`
 }
 
 // MCPCollectorArgs represents arguments for collector-related tools.
@@ -140,11 +168,22 @@ type MCPSearchArgs struct {
 	Type  string `json:"type,omitempty" jsonschema:"Type of items to search: containers, vms, shares, disks, or logs"`
 }
 
-// MCPContainerUpdateArgs represents arguments for container update operations.
+// MCPContainerUpdateArgs represents arguments for bulk container update operations.
 type MCPContainerUpdateArgs struct {
 	ContainerID string `json:"container_id,omitempty" jsonschema:"The Docker container ID or name (omit to check/update all containers)"`
 	Force       bool   `json:"force,omitempty" jsonschema:"Force update even if no update is detected"`
 	Confirm     bool   `json:"confirm" jsonschema:"Must be set to true to confirm the update operation"`
+}
+
+// MCPContainerSingleUpdateArgs represents arguments for updating a single Docker container.
+type MCPContainerSingleUpdateArgs struct {
+	ContainerID    string `json:"container_id" jsonschema:"The Docker container ID or name"`
+	Pull           *bool  `json:"pull,omitempty" jsonschema:"Pull the latest image before checking whether to recreate (default: true)"`
+	Recreate       bool   `json:"recreate,omitempty" jsonschema:"Recreate the container even if the image ID did not change"`
+	Force          bool   `json:"force,omitempty" jsonschema:"Deprecated alias for recreate=true"`
+	DryRun         bool   `json:"dry_run,omitempty" jsonschema:"Inspect and report the planned update decision without pulling or recreating"`
+	ExpectedDigest string `json:"expected_digest,omitempty" jsonschema:"Optional expected manifest digest (sha256:...) that the registry reference must resolve to before pulling"`
+	Confirm        bool   `json:"confirm,omitempty" jsonschema:"Must be set to true to confirm the update operation (not required when dry_run=true)"`
 }
 
 // MCPContainerSizeArgs represents arguments for container size operations.
@@ -187,15 +226,30 @@ type MCPServiceActionArgs struct {
 
 // MCPProcessListArgs represents arguments for listing processes.
 type MCPProcessListArgs struct {
-	SortBy string `json:"sort_by,omitempty" jsonschema:"Sort by: cpu, memory, pid, or name (default: cpu)"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum number of processes to return (default: 50, max: 500)"`
+	SortBy  string `json:"sort_by,omitempty" jsonschema:"Sort by: cpu, memory, pid, or name (default: cpu)"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum number of processes to return (default: 50, max: 500)"`
+	Offset  int    `json:"offset,omitempty" jsonschema:"Zero-based pagination offset into the sorted match set (default: 0)"`
+	Name    string `json:"name,omitempty" jsonschema:"Case-insensitive substring filter matched against the process command line"`
+	Command string `json:"command,omitempty" jsonschema:"Case-insensitive substring filter matched against the process command line"`
+	PID     *int   `json:"pid,omitempty" jsonschema:"Exact process ID filter"`
+	User    string `json:"user,omitempty" jsonschema:"Exact username filter"`
+	Compact *bool  `json:"compact,omitempty" jsonschema:"Return only pid, user, cpu_percent, memory_percent, and command (defaults to true when any filter is set, false when unfiltered)"`
+}
+
+// MCPProcessIOArgs represents arguments for listing top processes by disk I/O.
+type MCPProcessIOArgs struct {
+	Limit int `json:"limit,omitempty" jsonschema:"Maximum number of processes to return (default: 20, max: 500)"`
 }
 
 // MCPContainerLogsArgs represents arguments for retrieving container logs.
 type MCPContainerLogsArgs struct {
 	ContainerID string `json:"container_id" jsonschema:"The Docker container ID or name"`
-	Tail        int    `json:"tail,omitempty" jsonschema:"Number of recent log lines to retrieve (default: 100, max: 5000)"`
-	Since       string `json:"since,omitempty" jsonschema:"Only return logs since this timestamp (RFC3339 format, e.g. 2026-02-17T00:00:00Z)"`
+	Tail        int    `json:"tail,omitempty" jsonschema:"Number of recent log lines to retrieve in legacy tail mode (default: 100, max: 5000)"`
+	Since       string `json:"since,omitempty" jsonschema:"Only return logs since this timestamp (RFC3339/RFC3339Nano format, e.g. 2026-02-17T00:00:00Z)"`
+	Until       string `json:"until,omitempty" jsonschema:"Forward window end timestamp (RFC3339/RFC3339Nano); activates deterministic forward-window mode"`
+	Contains    string `json:"contains,omitempty" jsonschema:"Case-sensitive substring filter applied server-side in forward-window mode before limit and pagination"`
+	Cursor      string `json:"cursor,omitempty" jsonschema:"Opaque pagination cursor returned in next_cursor by a previous forward-window call"`
+	Limit       int    `json:"limit,omitempty" jsonschema:"Maximum matching lines to return in forward-window mode (default: 100, max: 5000)"`
 	Timestamps  bool   `json:"timestamps,omitempty" jsonschema:"Include timestamps in log output"`
 }
 

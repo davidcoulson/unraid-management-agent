@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gorilla/mux"
+
 	"github.com/tinkerologie/unraid-management-agent/daemon/dto"
 )
 
@@ -559,6 +561,31 @@ func TestHandleProcessList_InvalidLimit(t *testing.T) {
 	}
 }
 
+func TestHandleProcessList_InvalidFilterParams(t *testing.T) {
+	server, _ := setupTestServer()
+	for _, query := range []string{
+		"offset=-1",
+		"offset=abc",
+		"pid=0",
+		"pid=-5",
+		"pid=abc",
+		"compact=maybe",
+		"sort_by=bogus",
+	} {
+		t.Run(query, func(t *testing.T) {
+			req, err := http.NewRequest("GET", "/api/v1/processes?"+query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rr := httptest.NewRecorder()
+			server.router.ServeHTTP(rr, req)
+			if rr.Code != http.StatusBadRequest {
+				t.Errorf("query %q: status = %d, want 400 (body: %s)", query, rr.Code, rr.Body.String())
+			}
+		})
+	}
+}
+
 // ===== Route Existence Tests =====
 
 func TestNewRoutes_Exist(t *testing.T) {
@@ -594,9 +621,11 @@ func TestNewRoutes_Exist(t *testing.T) {
 			rr := httptest.NewRecorder()
 			server.router.ServeHTTP(rr, req)
 
-			// Route should resolve (not 404)
-			if rr.Code == http.StatusNotFound {
-				t.Errorf("route %s %s returned 404", route.method, route.path)
+			// Route should resolve in the mux router (a handler-level JSON 404 for a
+			// missing resource is valid; a router-level 404 means the route is missing).
+			var match mux.RouteMatch
+			if rr.Code == http.StatusNotFound && !server.router.Match(req, &match) {
+				t.Errorf("route %s %s returned router 404", route.method, route.path)
 			}
 		})
 	}

@@ -3,7 +3,7 @@
 <!DOCTYPE PLUGIN [
     <!ENTITY name        "unraid-management-agent">
     <!ENTITY author      "Ruaan Deysel">
-    <!ENTITY version     "2026.11.12.01">
+    <!ENTITY version     "2026.12.14.01">
     <!ENTITY gitURL      "https://github.com/davidcoulson/&name;">
     <!ENTITY pluginURL   "&gitURL;/raw/release/fork/&name;.plg">
     <!ENTITY supportURL  "https://forums.unraid.net/topic/196675-plugin-unraid-management-agent">
@@ -21,26 +21,22 @@ Monitor and control your Unraid system via REST API, WebSocket, MCP, Prometheus,
 </DESCRIPTION>
 
 <CHANGES>
-### 2026.11.05
+### 2026.12.02
 
 ### Added
 
-- Report Docker hard memory caps for running and stopped containers without changing live memory statistics (#334).
-- List Docker network attachments in a stable order and publish network membership changes (#335).
-- Report native Unraid 7.4 Mover activity, transfer progress, throughput and ETA when available (#337).
-
-### Changed
-
-- Match the native Plugin Manager's installed inventory and distinguish installable, incompatible, stale and invalid updates (#338).
+- Extend `get_container_config` with live `HostConfig` security controls (`security`: `read_only`, `privileged`, `user`, `group_add`, `cap_add`, `cap_drop`, `security_opt`, `no_new_privileges`, `seccomp`, `apparmor`), resolved `image_info` (`ref`, `image_id`, `digest`, `architecture`, `os`), structured runtime `health` (`status`, `failing_streak`, `last_check` with explicit `"none"` when unconfigured, also exposed on `get_container_info` / `GET /api/v1/docker/{id}`), and normalized `"ro"`/`"rw"` mount modes including Docker secret bind mounts (#391).
+- Add server-side filtering (`name`, `command`, `pid`, `user`), deterministic `offset`/`limit` pagination (`total_count`, `offset`, `limit`, `has_more`), `compact` projection (defaulting to `true` for filtered lookups and `false` for unfiltered top-N calls), and working `sort_by="name"` sorting to MCP `list_processes` and `GET /api/v1/processes`, while separating `list_process_io` into its own `MCPProcessIOArgs` schema (#392).
 
 ### Fixed
 
-- Honor the Manual intervals for Array Status and Disk Health and report the actual last collection time. Ignore progress-only array events in Dynamic mode. During parity operations, defer storage probes and retain the last available capacity samples. Array Status reports when capacity was last measured (#341).
-- Fix **Apply Policies Instantly** and saving **Reset All** in the Unraid WebGUI by using its CSRF-compatible form submission (#333).
-- Preserve Docker network and memory configuration when replacing a container, including fixed MAC addresses on the local Engine. Retain the original until the replacement succeeds and restore it after a failed create or start. Prevent automatic restarts of an original retained after cleanup fails (#336).
-- Keep the Docker network inventory available when individual membership queries fail (#335).
-- Keep the last successful plugin update result when all native refresh checks fail (#338).
-- Enforce the advertised Unraid 7.2.0 minimum in the installer and reject malformed versions (#339).
+- Retry failed initial MQTT broker connections in the background every 10 seconds when `AutoReconnect` is enabled without holding the client mutex or blocking agent startup, always wire `apiServer.SetMQTTClient` and `subscribeMQTTEvents` when MQTT is enabled, keep `GetStatus()` non-blocking with accurate `last_error`, and cleanly stop active retry loops on `Disconnect()` or context cancellation (#387).
+- Treat Community Applications build `2026.07.21` as a minimum supported version (`&gt;= 2026.07.21`, accepting optional lowercase hotfix suffixes such as `2026.07.21a` or `2026.11.22b`) instead of an exact version pin, report the host's actual parsed `ca_version` in search and inspect results, and update `ErrCatalogUnsupported` to state `CA 2026.07.21 and later` (#388).
+- Detect the NUT3 plugin (`/usr/local/emhttp/plugins/nut3`, `/boot/config/plugins/nut3/nut3.cfg`), generic NUT plugin layouts, and actively running NUT daemons (`upsd`/`upsmon` via PID files or `/proc/*/comm`) in `HardwareProbe.CheckNUT`/`CheckUPS` (preserving read-only, zero-subprocess capability probing) and `NUTCollector`, resolving `hardware.nut` remaining `absent` on NUT3 installations (#393).
+
+### Security
+
+- Upgrade `golang.org/x/net` to `v0.65.0` (and aligned `golang.org/x/*` dependencies) to remediate `GO-2026-7051` (excessive CPU consumption in IDNA processing).
 </CHANGES>
 
 <!--

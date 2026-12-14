@@ -138,6 +138,26 @@ func ExecCommandOutputWithContext(ctx context.Context, command string, args ...s
 	return string(output), nil
 }
 
+// ExecCommandWithEnvAndDir executes a command directly without shell expansion
+// using an explicit working directory (when non-empty) and explicit allowlisted
+// environment slice, returning combined stdout and stderr verbatim.
+func ExecCommandWithEnvAndDir(ctx context.Context, dir string, env []string, command string, args ...string) (string, error) {
+	cmd := execCommand(ctx, command, args...) // #nosec G204 -- callers pass validated commands and arguments without shell interpolation
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	if len(env) > 0 {
+		cmd.Env = env
+	}
+	cancelProcessGroup(cmd)
+	cmd.WaitDelay = time.Second
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(output), fmt.Errorf("command failed: %w", err)
+	}
+	return string(output), nil
+}
+
 // ExecCommandStdout executes a command and returns only stdout, discarding
 // stderr. Use this instead of ExecCommandOutput when the output is
 // machine-parsed (e.g. JSON) and stderr warnings could contaminate results.
@@ -196,6 +216,24 @@ func ExecCommandStdoutGuarded(ctx context.Context, timeout time.Duration, comman
 		return stdout.String(), done, fmt.Errorf("command failed: %w", waitErr)
 	}
 	return stdout.String(), done, nil
+}
+
+// ExecCommandBackground starts a command directly without shell expansion,
+// connecting stdin/stdout/stderr to os.DevNull (default nil exec.Cmd stdio) and
+// reaping the child process in a background goroutine. It returns the child PID
+// and a buffered channel that receives the exit error (or nil) once the process completes.
+func ExecCommandBackground(command string, args ...string) (int, <-chan error, error) {
+	cmd := exec.Command(command, args...) // #nosec G204 -- callers pass validated commands and arguments without shell interpolation
+	if err := cmd.Start(); err != nil {
+		return 0, nil, fmt.Errorf("failed to start command: %w", err)
+	}
+	done := make(chan error, 1)
+	pid := cmd.Process.Pid
+	go func() {
+		done <- cmd.Wait()
+		close(done)
+	}()
+	return pid, done, nil
 }
 
 // CommandExists checks if a command exists in PATH

@@ -325,11 +325,11 @@ func TestShareMetricsOptionalUsage(t *testing.T) {
 
 func TestMetricsNullableMeasurements(t *testing.T) {
 	server := newMetricsTestServer()
-	gpu := []*dto.GPUMetrics{{Name: "nullable", Temperature: new(0.0), MemoryUsed: new(uint64(0)), MemoryTotal: new(uint64(0)), PowerDraw: new(0.0)}}
+	gpu := []*dto.GPUMetrics{{Name: "nullable", Temperature: new(0.0), MemoryTemperature: new(0.0), MemoryUsed: new(uint64(0)), MemoryTotal: new(uint64(0)), PowerDraw: new(0.0)}}
 	disks := []dto.DiskInfo{{Name: "nullable", Device: "sda", Temperature: new(0.0)}}
 	server.gpuCache.Store(&gpu)
 	server.disksCache.Store(&disks)
-	names := []string{"unraid_gpu_temperature_celsius", "unraid_gpu_memory_used_bytes", "unraid_gpu_memory_total_bytes", "unraid_gpu_power_watts", "unraid_disk_temperature_celsius"}
+	names := []string{"unraid_gpu_temperature_celsius", "unraid_gpu_memory_temperature_celsius", "unraid_gpu_memory_used_bytes", "unraid_gpu_memory_total_bytes", "unraid_gpu_power_watts", "unraid_disk_temperature_celsius"}
 	body := getMetricsBody(t, server)
 	for _, name := range names {
 		if !strings.Contains(body, name+"{") {
@@ -346,6 +346,7 @@ func TestMetricsNullableMeasurements(t *testing.T) {
 	}
 	// An inventory disappearing must clear the formerly available series too.
 	gpu[0].Temperature = new(40.0)
+	gpu[0].MemoryTemperature = new(42.0)
 	disks[0].Temperature = new(40.0)
 	getMetricsBody(t, server)
 	server.gpuCache.Store(nil)
@@ -361,17 +362,18 @@ func TestMetricsNullableMeasurements(t *testing.T) {
 func TestHealthNullableDiskTemperature(t *testing.T) {
 	server := newMetricsTestServer()
 	disks := []dto.DiskInfo{
-		{Name: "standby", Status: "PASSED", SMARTStatus: "PASSED", SpinState: "standby"},
-		{Name: "hot", Status: "PASSED", SMARTStatus: "PASSED", Temperature: new(60.0)},
+		{Name: "standby", Device: "sdd", Role: "data", Status: "DISK_OK", SMARTStatus: "UNKNOWN", SpinState: "standby"},
+		{Name: "hot", Device: "sdb", Role: "data", Status: "DISK_OK", SMARTStatus: "PASSED", Temperature: new(60.0)},
+		{Name: "cool", Device: "sda", Role: "parity", Status: "DISK_OK", SMARTStatus: "PASSED", Temperature: new(32.0)},
 	}
 	server.disksCache.Store(&disks)
 	health := server.GetHealthStatus()
-	if health["healthy_disks"] != 1 || health["warning_disks"] != 1 {
+	if health["healthy_disks"] != 1 || health["warning_disks"] != 1 || health["unknown_disks"] != 1 {
 		t.Fatalf("health=%v", health)
 	}
 	report := BuildHealthReport(nil, &dto.ArrayStatus{State: "Started"}, disks, nil)
 	for _, finding := range report.Findings {
-		if strings.Contains(finding.Title, "standby") {
+		if strings.Contains(finding.Title, "standby") && strings.Contains(finding.Title, "temperature") {
 			t.Errorf("unknown temperature caused finding: %+v", finding)
 		}
 	}

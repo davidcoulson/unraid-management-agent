@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,18 +39,20 @@ import (
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/agent"
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/alerting"
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/api"
+	"github.com/tinkerologie/unraid-management-agent/daemon/services/communityapps"
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/controllers"
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/remediation"
 	"github.com/tinkerologie/unraid-management-agent/daemon/services/watchdog"
 )
 
-// CacheProvider defines the interface for accessing cached data from the API server.
+// CacheProvider provides monitoring data from the API server.
 type CacheProvider interface {
 	GetSystemCache() *dto.SystemInfo
 	GetArrayCache() *dto.ArrayStatus
 	GetDisksCache() []dto.DiskInfo
 	GetSharesCache() []dto.ShareInfo
 	GetDockerCache() []dto.ContainerInfo
+	GetDockerContainer(context.Context, string) (*dto.ContainerDetail, error)
 	GetVMsCache() []dto.VMInfo
 	GetUPSCache() *dto.UPSStatus
 	GetGPUCache() []*dto.GPUMetrics
@@ -116,6 +119,8 @@ type Server struct {
 	tuningController        *controllers.TuningController
 	agentSvc                *agent.Service
 	toolPolicyStore         *ToolPolicyStore
+	communityAppsCatalog    *communityapps.Catalog
+	communityAppsService    *communityapps.Service
 	toolsListLoggedSessions sync.Map
 	// networkWriteLock makes every write tool read-only for network (HTTP)
 	// clients while no API token is configured (#245). STDIO never sets it.
@@ -128,11 +133,18 @@ func NewServer(ctx *domain.Context, cacheProvider CacheProvider) *Server {
 	if ctx != nil {
 		initialPolicies = ctx.ToolPolicy
 	}
-	return &Server{
+	s := &Server{
 		ctx:             ctx,
 		cacheProvider:   cacheProvider,
 		toolPolicyStore: NewToolPolicyStore("", initialPolicies),
 	}
+	if apiServer, ok := cacheProvider.(*api.Server); ok {
+		s.communityAppsCatalog, s.communityAppsService = apiServer.CommunityApps()
+	} else {
+		s.communityAppsCatalog = communityapps.NewHostCatalog()
+		s.communityAppsService = communityapps.NewHostService(s.communityAppsCatalog)
+	}
+	return s
 }
 
 // SetToolPolicyStore sets the tool policy store for per-tool access control.
@@ -319,6 +331,7 @@ func (s *Server) Initialize() error {
 
 	// Register all tools, resources, and prompts
 	s.registerMonitoringTools()
+	s.registerCommunityAppsTools()
 	s.registerNewMonitoringTools()
 	s.registerControlTools()
 	s.registerNewControlTools()
@@ -528,7 +541,7 @@ func (s *Server) registerMonitoringTools() {
 	// List Docker containers tool
 	addToolDirect(s, &mcp.Tool{
 		Name:        "list_containers",
-		Description: "List all Docker containers on the Unraid server with their status, resource usage, and configuration",
+		Description: "List Docker containers on the Unraid server with optional state filtering, exact Compose project filtering, or Compose project grouping",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, args dto.MCPContainerListArgs) (*mcp.CallToolResult, any, error) {
 		containers := s.cacheProvider.GetDockerCache()
@@ -536,36 +549,77 @@ func (s *Server) registerMonitoringTools() {
 			return textResult("Container information not available yet"), nil, nil
 		}
 
-		// Filter by state if specified
-		if args.State != "" && args.State != "all" {
-			filtered := make([]dto.ContainerInfo, 0)
-			for _, c := range containers {
-				if (args.State == "running" && c.State == "running") ||
-					(args.State == "stopped" && c.State != "running") {
-					filtered = append(filtered, c)
+		filtered := make([]dto.ContainerInfo, 0, len(containers))
+		for _, c := range containers {
+			if args.State != "" && args.State != "all" {
+				matchesRunning := args.State == "running" && c.State == "running"
+				matchesStopped := args.State == "stopped" && c.State != "running"
+				if !matchesRunning && !matchesStopped {
+					continue
 				}
 			}
-			return jsonResult(filtered)
+			if args.ComposeProject != "" && c.ComposeProject != args.ComposeProject {
+				continue
+			}
+			filtered = append(filtered, c)
 		}
-		return jsonResult(containers)
+
+		if args.GroupByCompose {
+			return jsonResult(lib.GroupContainersByCompose(filtered))
+		}
+		return jsonResult(filtered)
+	})
+
+	// List Docker Compose projects tool
+	addToolDirect(s, &mcp.Tool{
+		Name:        "list_compose_projects",
+		Description: "Group Docker containers by their label-derived Compose project (com.docker.compose.project) and report standalone container count",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, _ dto.MCPEmptyArgs) (*mcp.CallToolResult, any, error) {
+		containers := s.cacheProvider.GetDockerCache()
+		if containers == nil {
+			return textResult("Container information not available yet"), nil, nil
+		}
+		grouped := lib.GroupContainersByCompose(containers)
+		return jsonResult(dto.ComposeProjectsResponse{
+			Projects:        grouped.Projects,
+			ProjectCount:    len(grouped.Projects),
+			StandaloneCount: len(grouped.Standalone),
+		})
 	})
 
 	// Get specific container info tool
 	addToolDirect(s, &mcp.Tool{
 		Name:        "get_container_info",
-		Description: "Get detailed information about a specific Docker container",
+		Description: "Get a Docker container by its current ID or name, including structured runtime health and native catalog link when available",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-	}, func(_ context.Context, _ *mcp.CallToolRequest, args dto.MCPContainerArgs) (*mcp.CallToolResult, any, error) {
-		containers := s.cacheProvider.GetDockerCache()
-		if containers == nil {
-			return textResult("Container information not available yet"), nil, nil
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args dto.MCPContainerArgs) (*mcp.CallToolResult, any, error) {
+		detail, err := s.cacheProvider.GetDockerContainer(ctx, args.ContainerID)
+		if err != nil {
+			return textResult("Docker container information unavailable"), nil, nil
 		}
-		for _, c := range containers {
-			if c.ID == args.ContainerID || c.Name == args.ContainerID {
-				return jsonResult(c)
-			}
+		if detail == nil {
+			return textResult(fmt.Sprintf("Container '%s' not found", args.ContainerID)), nil, nil
 		}
-		return textResult(fmt.Sprintf("Container '%s' not found", args.ContainerID)), nil, nil
+		return jsonResult(detail)
+	})
+
+	// Get live container configuration tool
+	addToolDirect(s, &mcp.Tool{
+		Name:        "get_container_config",
+		Description: "Get live inspected effective configuration (security controls, resolved image digest/platform, runtime health, env, labels, cmd, entrypoint, user, working_dir, normalized mounts, networks, restart_policy, healthcheck) for a running or stopped Docker container. Secret-like env vars are redacted by default unless include_secrets=true.", // pragma: allowlist secret
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args dto.MCPContainerConfigArgs) (*mcp.CallToolResult, any, error) {
+		if args.ContainerID == "" {
+			return textResult("container_id is required"), nil, nil
+		}
+		dockerCtrl := controllers.NewDockerController()
+		defer dockerCtrl.Close() //nolint:errcheck
+		result, err := dockerCtrl.ContainerConfig(ctx, args.ContainerID, args.IncludeSecrets)
+		if err != nil {
+			return textResult(fmt.Sprintf("Failed to get container configuration: %v", err)), nil, nil
+		}
+		return jsonResult(result)
 	})
 
 	// List Docker networks tool
@@ -765,6 +819,22 @@ func (s *Server) registerMonitoringTools() {
 			return textResult("No user scripts found or User Scripts plugin not installed"), nil, nil
 		}
 		return jsonResult(scripts)
+	})
+
+	// User script inspect tool
+	addToolDirect(s, &mcp.Tool{
+		Name:        "get_user_script",
+		Description: "Inspect a registered user script's raw body (bounded), byte size, SHA-256 hash, executable flag, last_modified timestamp, and optional last_run time without executing it",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, args dto.MCPUserScriptGetArgs) (*mcp.CallToolResult, any, error) {
+		if args.ScriptName == "" {
+			return textResult("script_name is required"), nil, nil
+		}
+		detail, err := controllers.GetUserScript(args.ScriptName)
+		if err != nil {
+			return textResult(fmt.Sprintf("Failed to get user script: %v", err)), nil, nil
+		}
+		return jsonResult(detail)
 	})
 
 	// Parity history tool
@@ -1066,7 +1136,7 @@ func (s *Server) registerMonitoringTools() {
 		disks := s.cacheProvider.GetDisksCache()
 		var diskIssues []map[string]any
 		for _, disk := range disks {
-			if (disk.Temperature != nil && *disk.Temperature > 50) || disk.Status != "PASSED" {
+			if disk.HealthClass() == dto.DiskHealthWarning {
 				diskIssues = append(diskIssues, map[string]any{
 					"id":          disk.ID,
 					"name":        disk.Name,
@@ -1322,7 +1392,7 @@ func (s *Server) registerNewMonitoringTools() {
 	// List processes
 	addToolDirect(s, &mcp.Tool{
 		Name:        "list_processes",
-		Description: "List running processes on the Unraid server sorted by CPU or memory usage.",
+		Description: "List running processes on the Unraid server with optional server-side filtering (name, command, pid, user), deterministic sorting (cpu, memory, pid, name), offset/limit pagination, and compact projection.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, args dto.MCPProcessListArgs) (*mcp.CallToolResult, any, error) {
 		sortBy := args.SortBy
@@ -1330,12 +1400,25 @@ func (s *Server) registerNewMonitoringTools() {
 			sortBy = "cpu"
 		}
 		limit := args.Limit
-		if limit <= 0 {
+		if limit == 0 {
 			limit = 50
 		}
-		logger.Info("MCP: Listing processes (sort=%s, limit=%d)", sortBy, limit)
+		if limit > 500 {
+			limit = 500
+		}
+		opts := dto.ProcessListOptions{
+			SortBy:  sortBy,
+			Name:    args.Name,
+			Command: args.Command,
+			PID:     args.PID,
+			User:    args.User,
+			Offset:  args.Offset,
+			Limit:   limit,
+			Compact: args.Compact,
+		}
+		logger.Info("MCP: Listing processes (sort=%s, limit=%d, offset=%d)", sortBy, limit, args.Offset)
 		processCtrl := controllers.NewProcessController()
-		result, err := processCtrl.ListProcesses(sortBy, limit)
+		result, err := processCtrl.ListProcessesWithOptions(opts)
 		if err != nil {
 			return textResult(fmt.Sprintf("Failed to list processes: %v", err)), nil, nil
 		}
@@ -1347,7 +1430,7 @@ func (s *Server) registerNewMonitoringTools() {
 		Name:        "list_process_io",
 		Description: "List the top processes by current disk I/O rate (bytes/sec), sampled from /proc. Useful for finding what is driving disk activity.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-	}, func(_ context.Context, _ *mcp.CallToolRequest, args dto.MCPProcessListArgs) (*mcp.CallToolResult, any, error) {
+	}, func(_ context.Context, _ *mcp.CallToolRequest, args dto.MCPProcessIOArgs) (*mcp.CallToolResult, any, error) {
 		limit := args.Limit
 		if limit <= 0 {
 			limit = 20
@@ -1367,19 +1450,36 @@ func (s *Server) registerNewMonitoringTools() {
 	// Get container logs (per-container stdout/stderr)
 	addToolDirect(s, &mcp.Tool{
 		Name:        "get_container_logs",
-		Description: "Get stdout/stderr logs from a specific Docker container (equivalent to docker logs). Returns the most recent log lines.",
+		Description: "Get stdout/stderr logs from a specific Docker container. Supports legacy tail mode and forward time-window pagination via until, contains, cursor, and limit.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-	}, func(_ context.Context, _ *mcp.CallToolRequest, args dto.MCPContainerLogsArgs) (*mcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args dto.MCPContainerLogsArgs) (*mcp.CallToolResult, any, error) {
 		if args.ContainerID == "" {
 			return textResult("container_id is required"), nil, nil
 		}
+		dockerCtrl := controllers.NewDockerController()
+		defer dockerCtrl.Close() //nolint:errcheck
+
+		if args.Until != "" || args.Contains != "" || args.Cursor != "" || args.Limit > 0 {
+			logger.Info("MCP: Getting windowed logs for container '%s' (since=%q until=%q limit=%d)", args.ContainerID, args.Since, args.Until, args.Limit)
+			result, err := dockerCtrl.ContainerLogsWindow(ctx, args.ContainerID, controllers.ContainerLogsWindowOptions{
+				Since:      args.Since,
+				Until:      args.Until,
+				Contains:   args.Contains,
+				Cursor:     args.Cursor,
+				Limit:      args.Limit,
+				Timestamps: args.Timestamps,
+			})
+			if err != nil {
+				return textResult(fmt.Sprintf("Failed to get container logs: %v", err)), nil, nil
+			}
+			return jsonResult(result)
+		}
+
 		tail := args.Tail
 		if tail <= 0 {
 			tail = 100
 		}
 		logger.Info("MCP: Getting logs for container '%s' (tail=%d)", args.ContainerID, tail)
-		dockerCtrl := controllers.NewDockerController()
-		defer dockerCtrl.Close() //nolint:errcheck
 		result, err := dockerCtrl.ContainerLogs(args.ContainerID, tail, args.Since, args.Timestamps)
 		if err != nil {
 			return textResult(fmt.Sprintf("Failed to get container logs: %v", err)), nil, nil
@@ -1814,11 +1914,11 @@ func (s *Server) registerControlTools() {
 	// Execute user script tool
 	addWriteTool(s, &mcp.Tool{
 		Name:        "execute_user_script",
-		Description: "Execute a user script from the User Scripts plugin. Requires confirmation for safety.",
+		Description: "Execute a user script from the User Scripts plugin with optional ordered positional args passed directly without shell interpolation. Requires confirmation for safety.",
 		Annotations: &mcp.ToolAnnotations{
 			DestructiveHint: new(true),
 		},
-	}, func(_ context.Context, _ *mcp.CallToolRequest, args dto.MCPUserScriptArgs) (*mcp.CallToolResult, any, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args dto.MCPUserScriptArgs) (*mcp.CallToolResult, any, error) {
 		if !args.Confirm {
 			return textResult("Script execution not confirmed. Set 'confirm' to true to execute."), nil, nil
 		}
@@ -1827,9 +1927,13 @@ func (s *Server) registerControlTools() {
 			return textResult("script_name is required"), nil, nil
 		}
 
-		logger.Info("MCP: User script execution requested for '%s' (confirmed)", args.ScriptName)
+		if err := lib.ValidateUserScriptArgs(args.Args); err != nil {
+			return textResult(fmt.Sprintf("Invalid script arguments: %v", err)), nil, nil
+		}
 
-		response, err := controllers.ExecuteUserScript(args.ScriptName, false, true)
+		logger.Info("MCP: User script execution requested for '%s' (confirmed, args=%d)", args.ScriptName, len(args.Args))
+
+		response, err := controllers.ExecuteUserScriptWithArgs(ctx, args.ScriptName, false, true, args.Args)
 		if err != nil {
 			logger.Error("MCP: User script execution failed: %v", err)
 			return textResult(fmt.Sprintf("Failed to execute script: %v", err)), nil, nil
@@ -1920,21 +2024,92 @@ func (s *Server) registerNewControlTools() {
 	// Update single container
 	addWriteTool(s, &mcp.Tool{
 		Name:        "update_container",
-		Description: "Pull the latest Docker image and replace the container with the same configuration. Preserve whether it was running. Retain the original until the replacement succeeds.",
+		Description: "Pull and/or recreate a Docker container with its existing configuration. Supports separate pull (default true), recreate (default false), force (alias for recreate), expected_digest verification, and dry_run preview.",
 		Annotations: &mcp.ToolAnnotations{
 			DestructiveHint: new(true),
 			IdempotentHint:  true,
 		},
-	}, func(_ context.Context, _ *mcp.CallToolRequest, args dto.MCPContainerUpdateArgs) (*mcp.CallToolResult, any, error) {
-		if !args.Confirm {
-			return textResult("Container update requires confirm=true. Updating replaces the container with one using the latest image and can interrupt a running workload."), nil, nil
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args dto.MCPContainerSingleUpdateArgs) (*mcp.CallToolResult, any, error) {
+		if !args.DryRun && !args.Confirm {
+			return textResult("Container update requires confirm=true (or set dry_run=true to preview without mutating). Updating replaces the container and can interrupt a running workload."), nil, nil
 		}
-		logger.Info("MCP: Updating container '%s'", args.ContainerID)
+		pull := true
+		if args.Pull != nil {
+			pull = *args.Pull
+		}
+		recreate := args.Recreate || args.Force
+		logger.Info("MCP: Updating container '%s' (pull=%v, recreate=%v, dry_run=%v)", args.ContainerID, pull, recreate, args.DryRun)
 		dockerCtrl := controllers.NewDockerController()
 		defer dockerCtrl.Close() //nolint:errcheck
-		result, err := dockerCtrl.UpdateContainer(args.ContainerID, args.Force)
+		result, err := dockerCtrl.UpdateContainerWithOptions(ctx, args.ContainerID, controllers.DockerUpdateOptions{
+			Pull:           pull,
+			Recreate:       recreate,
+			DryRun:         args.DryRun,
+			ExpectedDigest: args.ExpectedDigest,
+		})
 		if err != nil {
-			return textResult(fmt.Sprintf("Failed to update container: %v", err)), nil, nil
+			msg := controllers.PublicUpdateErrorMessage(err, err.Error())
+			return textResult(fmt.Sprintf("Failed to update container: %s", msg)), nil, nil
+		}
+		if !args.DryRun && result != nil && (result.Recreated || result.Updated || result.Pulled) {
+			if apiServer, ok := s.cacheProvider.(*api.Server); ok {
+				apiServer.TriggerDockerUpdatesRefresh()
+			}
+		}
+		return jsonResult(result)
+	})
+
+	// Recreate a Compose-managed container from its label-derived Compose files
+	addWriteTool(s, &mcp.Tool{
+		Name:        "docker_compose_recreate",
+		Description: "Recreate a single Compose-managed Docker container from its com.docker.compose.* labels after non-mutating Compose config validation. Preserves sibling services (--no-deps). Requires confirm=true.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: new(true),
+		},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args dto.MCPDockerComposeRecreateArgs) (*mcp.CallToolResult, any, error) {
+		if args.ContainerID == "" {
+			return textResult("container_id is required"), nil, nil
+		}
+		if !args.Confirm {
+			return textResult("docker_compose_recreate requires confirm=true. Recreating replaces the target service container using its Compose definition."), nil, nil
+		}
+		logger.Info("MCP: Compose recreate requested for container '%s'", args.ContainerID)
+		dockerCtrl := controllers.NewDockerController()
+		defer dockerCtrl.Close() //nolint:errcheck
+		result, err := dockerCtrl.ComposeRecreate(ctx, args.ContainerID)
+		if err != nil {
+			return textResult(fmt.Sprintf("Failed to compose-recreate container: %v", err)), nil, nil
+		}
+		if apiServer, ok := s.cacheProvider.(*api.Server); ok {
+			apiServer.TriggerDockerRefresh()
+		}
+		return jsonResult(result)
+	})
+
+	// Attach an existing container to an existing Docker network
+	addWriteTool(s, &mcp.Tool{
+		Name:        "attach_container_network",
+		Description: "Attach an existing Docker container to an existing Docker network with optional gw_priority (nonzero values require Docker Engine API >= 1.48). Does not restart the container. Requires confirm=true.",
+		Annotations: &mcp.ToolAnnotations{
+			DestructiveHint: new(true),
+		},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args dto.MCPContainerNetworkAttachArgs) (*mcp.CallToolResult, any, error) {
+		if args.ContainerID == "" || args.Network == "" {
+			return textResult("container_id and network are required"), nil, nil
+		}
+		if !args.Confirm {
+			return textResult("attach_container_network requires confirm=true. Attaching a network modifies live container network endpoints."), nil, nil
+		}
+		logger.Info("MCP: Network attach requested for container '%s' -> network '%s'", args.ContainerID, args.Network)
+		dockerCtrl := controllers.NewDockerController()
+		defer dockerCtrl.Close() //nolint:errcheck
+		result, err := dockerCtrl.AttachNetwork(ctx, args.ContainerID, args.Network, args.GwPriority)
+		if err != nil {
+			msg := controllers.PublicUpdateErrorMessage(err, err.Error())
+			return textResult(fmt.Sprintf("Failed to attach container network: %s", msg)), nil, nil
+		}
+		if apiServer, ok := s.cacheProvider.(*api.Server); ok {
+			apiServer.TriggerDockerRefresh()
 		}
 		return jsonResult(result)
 	})
@@ -1956,6 +2131,11 @@ func (s *Server) registerNewControlTools() {
 		result, err := dockerCtrl.UpdateAllContainers()
 		if err != nil {
 			return textResult(fmt.Sprintf("Failed to update containers: %v", err)), nil, nil
+		}
+		if result != nil && (result.Succeeded > 0 || slices.ContainsFunc(result.Results, func(r dto.ContainerUpdateResult) bool { return r.Pulled })) {
+			if apiServer, ok := s.cacheProvider.(*api.Server); ok {
+				apiServer.TriggerDockerUpdatesRefresh()
+			}
 		}
 		return jsonResult(result)
 	})

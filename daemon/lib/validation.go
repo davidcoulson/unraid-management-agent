@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tinkerologie/unraid-management-agent/daemon/domain"
 	"github.com/tinkerologie/unraid-management-agent/daemon/dto"
@@ -220,6 +221,42 @@ func ValidateUserScriptName(name string) error {
 	return nil
 }
 
+const (
+	// MaxUserScriptArgCount caps the number of positional arguments passed to a user script.
+	MaxUserScriptArgCount = 64
+	// MaxUserScriptArgBytes caps the byte length of any single user script argument.
+	MaxUserScriptArgBytes = 4096
+	// MaxUserScriptTotalArgsBytes caps the total bytes across all positional arguments.
+	MaxUserScriptTotalArgsBytes = 32768
+)
+
+// ValidateUserScriptArgs validates optional ordered positional arguments for
+// user script execution without shell interpolation.
+func ValidateUserScriptArgs(args []string) error {
+	if len(args) > MaxUserScriptArgCount {
+		return fmt.Errorf("too many user script arguments: %d exceeds maximum %d", len(args), MaxUserScriptArgCount)
+	}
+
+	totalBytes := 0
+	for i, arg := range args {
+		if len(arg) > MaxUserScriptArgBytes {
+			return fmt.Errorf("user script argument[%d] too long: %d bytes exceeds maximum %d", i, len(arg), MaxUserScriptArgBytes)
+		}
+		if strings.ContainsRune(arg, '\x00') {
+			return fmt.Errorf("user script argument[%d] cannot contain null bytes", i)
+		}
+		if !utf8.ValidString(arg) {
+			return fmt.Errorf("user script argument[%d] must be valid UTF-8", i)
+		}
+		totalBytes += len(arg)
+		if totalBytes > MaxUserScriptTotalArgsBytes {
+			return fmt.Errorf("total user script argument bytes exceed maximum %d", MaxUserScriptTotalArgsBytes)
+		}
+	}
+
+	return nil
+}
+
 // ValidateLogFilename validates a log filename
 // Prevents path traversal attacks (CWE-22) by ensuring the filename contains only safe characters
 // and does not contain path separators or parent directory references
@@ -287,6 +324,36 @@ func ValidateContainerRef(ref string) error {
 	}
 
 	return errors.New("invalid container reference: must be a 12/64 hex ID or a valid container name")
+}
+
+// ValidateDockerNetworkRef validates a Docker network reference (12/64 hex ID or network name).
+func ValidateDockerNetworkRef(ref string) error {
+	if ref == "" {
+		return errors.New("network reference cannot be empty")
+	}
+
+	if len(ref) > 128 {
+		return errors.New("network reference too long: maximum 128 characters")
+	}
+
+	if strings.Contains(ref, "..") || strings.Contains(ref, "/") || strings.Contains(ref, "\\") {
+		return errors.New("invalid network reference: cannot contain path separators or directory traversal")
+	}
+
+	if strings.Contains(ref, "\x00") || strings.ContainsAny(ref, " \t\r\n") {
+		return errors.New("invalid network reference: cannot contain null bytes or whitespace")
+	}
+
+	refLower := strings.ToLower(ref)
+	if containerIDShortRegex.MatchString(refLower) || containerIDFullRegex.MatchString(refLower) {
+		return nil
+	}
+
+	if containerNameRegex.MatchString(ref) {
+		return nil
+	}
+
+	return errors.New("invalid network reference: must be a 12/64 hex ID or a valid Docker network name")
 }
 
 // ValidateServiceName validates an Unraid service name.
@@ -665,4 +732,39 @@ func ValidateNotificationImportance(importance string) error {
 // Delegates to domain.ValidateToolPolicyValue as the canonical source of truth.
 func ValidateToolPolicyValue(val string) error {
 	return domain.ValidateToolPolicyValue(val)
+}
+
+// Maximum lengths for process-list query filters.
+const (
+	MaxProcessFilterLen = 512
+	MaxProcessUserLen   = 128
+)
+
+// ValidateProcessQuery validates server-side filtering, sorting, and pagination
+// inputs for process listing endpoints and MCP tools.
+func ValidateProcessQuery(sortBy, name, command, user string, pid *int, offset, limit int) error {
+	if offset < 0 {
+		return fmt.Errorf("offset must be non-negative, got %d", offset)
+	}
+	if limit < 0 {
+		return fmt.Errorf("limit must be non-negative, got %d", limit)
+	}
+	if pid != nil && *pid <= 0 {
+		return fmt.Errorf("pid must be a positive integer, got %d", *pid)
+	}
+	if err := ValidateMaxLength(name, "name", MaxProcessFilterLen); err != nil {
+		return err
+	}
+	if err := ValidateMaxLength(command, "command", MaxProcessFilterLen); err != nil {
+		return err
+	}
+	if err := ValidateMaxLength(user, "user", MaxProcessUserLen); err != nil {
+		return err
+	}
+	switch strings.ToLower(strings.TrimSpace(sortBy)) {
+	case "", "cpu", "memory", "pid", "name":
+		return nil
+	default:
+		return fmt.Errorf("invalid sort_by %q: must be cpu, memory, pid, or name", sortBy)
+	}
 }

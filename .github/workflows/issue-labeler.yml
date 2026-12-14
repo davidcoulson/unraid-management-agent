@@ -4,7 +4,7 @@ on:
   issues:
     types: [opened, edited, reopened]
   schedule:
-    - cron: 17 3 * * *
+    - cron: 17 3 * * 1
       timezone: Australia/Brisbane
   workflow_dispatch:
 
@@ -14,4 +14,4 @@ jobs:
   label:
     permissions:
       issues: write # add bug/enhancement labels, and create them if missing
-    uses: tinkerologie/.github/.github/workflows/issue-labeler.yml@8b5a48edcfc57a283ca85244a572e16ebd539571 # v1.6.0
+    uses: tinkerologie/.github/.github/workflows/issue-labeler.yml@4739aac8ff1f0b714c19d4a2c04d23d863cb2d0d # shared governance

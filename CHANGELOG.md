@@ -9,6 +9,121 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2026.12.02] - 2026-12-13
+
+### Added
+
+- Extend `get_container_config` with live `HostConfig` security controls (`security`: `read_only`, `privileged`, `user`, `group_add`, `cap_add`, `cap_drop`, `security_opt`, `no_new_privileges`, `seccomp`, `apparmor`), resolved `image_info` (`ref`, `image_id`, `digest`, `architecture`, `os`), structured runtime `health` (`status`, `failing_streak`, `last_check` with explicit `"none"` when unconfigured, also exposed on `get_container_info` / `GET /api/v1/docker/{id}`), and normalized `"ro"`/`"rw"` mount modes including Docker secret bind mounts (#391).
+- Add server-side filtering (`name`, `command`, `pid`, `user`), deterministic `offset`/`limit` pagination (`total_count`, `offset`, `limit`, `has_more`), `compact` projection (defaulting to `true` for filtered lookups and `false` for unfiltered top-N calls), and working `sort_by="name"` sorting to MCP `list_processes` and `GET /api/v1/processes`, while separating `list_process_io` into its own `MCPProcessIOArgs` schema (#392).
+
+### Fixed
+
+- Retry failed initial MQTT broker connections in the background every 10 seconds when `AutoReconnect` is enabled without holding the client mutex or blocking agent startup, always wire `apiServer.SetMQTTClient` and `subscribeMQTTEvents` when MQTT is enabled, keep `GetStatus()` non-blocking with accurate `last_error`, and cleanly stop active retry loops on `Disconnect()` or context cancellation (#387).
+- Treat Community Applications build `2026.07.21` as a minimum supported version (`>= 2026.07.21`, accepting optional lowercase hotfix suffixes such as `2026.07.21a` or `2026.11.22b`) instead of an exact version pin, report the host's actual parsed `ca_version` in search and inspect results, and update `ErrCatalogUnsupported` to state `CA 2026.07.21 and later` (#388).
+- Detect the NUT3 plugin (`/usr/local/emhttp/plugins/nut3`, `/boot/config/plugins/nut3/nut3.cfg`), generic NUT plugin layouts, and actively running NUT daemons (`upsd`/`upsmon` via PID files or `/proc/*/comm`) in `HardwareProbe.CheckNUT`/`CheckUPS` (preserving read-only, zero-subprocess capability probing) and `NUTCollector`, resolving `hardware.nut` remaining `absent` on NUT3 installations (#393).
+
+### Security
+
+- Upgrade `golang.org/x/net` to `v0.65.0` (and aligned `golang.org/x/*` dependencies) to remediate `GO-2026-7051` (excessive CPU consumption in IDNA processing).
+
+## [2026.12.01] - 2026-12-01
+
+### Added
+
+- Add a read-only `get_user_script` MCP tool returning bounded raw script contents (`256 KiB` cap with truncation indicator), byte size, SHA-256 hash, `executable` flag, `last_modified` timestamp, and optional `last_run` time using strict CWE-22 validation and symlink-containment checks (#371).
+- Support optional ordered positional `args` on `POST /api/v1/user-scripts/{name}/execute` and MCP `execute_user_script` passed directly as `argv` entries with zero shell interpolation in both foreground/wait and background execution modes, shared argument validation (count, item/total bytes, UTF-8, NUL-byte checks), fail-closed JSON decoding on REST while preserving empty-body defaults, and `script_name`, `args`, `pid`, and `exit_code` response fields (#382).
+- Extract Docker Compose metadata (`compose_project`, `compose_service`, `compose_working_dir`, `compose_config_files`) consistently across container collection, inspect, and detail paths via a shared label parser, add exact `compose_project` filtering and `group_by_compose` grouping to `list_containers`, and add a read-only `list_compose_projects` MCP tool (#373).
+- Add a guarded `docker_compose_recreate` MCP write tool that derives project, service, and config files strictly from `com.docker.compose.*` container labels, runs non-mutating `config -q` and `config --services` preflight checks with an allowlisted environment and pinned Docker socket, and recreates only the target service (`--no-deps`) under write-policy and confirmation guardrails (#368).
+- Add a read-only `get_container_config` MCP tool projecting live `ContainerInspect` configuration (`env`, `labels`, `cmd`, `entrypoint`, `user`, `working_dir`, `mounts`, `networks`, `restart_policy`, `healthcheck`, `compose`) for running and stopped containers, splitting `Env` on the first `=` to preserve empty vs unset entries, with default redaction of sensitive keys overridable via `include_secrets=true` (#369).
+- Add forward chronological time-window filtering (`since`, `until`), server-side case-sensitive substring filtering (`contains`), and deterministic cursor pagination (`limit`, `cursor`, `next_cursor`, `truncated`) to `get_container_logs` and `GET /api/v1/docker/{id}/logs` while preserving legacy `tail` behavior (#372).
+- Add a guarded Docker network-attach operation via `POST /api/v1/docker/{id}/networks/attach` and MCP `attach_container_network` with optional `gw_priority` (fail-closed gating nonzero values on Docker Engine API >= 1.48), live object resolution, pre- and under-lock checks, post-connect verification (`StartedAt`, preserved endpoints, `gw_priority`), and `gw_priority` propagation in container inventory (#381).
+- Separate `pull` (default `true`) from `recreate` (default `false`, with `force` retained as a backward-compatible alias) and add inspect-only `dry_run` preview support in MCP `update_container` with explicit `decision` and `reason` metadata (#370).
+- Support optional `expected_digest` preflight verification and platform matching in MCP `update_container`, pulling immutable `repo@digest` artifacts, retagging locally, and verifying the replacement container's image ID before start with automatic rollback on mismatch (#378).
+
+### Fixed
+
+- Clear per-request HTTP read/write deadlines on Docker update endpoints so long image pulls complete synchronously with HTTP 200, return stage-based error statuses (including HTTP 409 for concurrent updates and HTTP 502 for upstream registry errors), trigger a coalesced cache refresh, rate-limit repeated `DockerPortConflicts` inspect warnings, and reconcile Unraid's `/var/lib/docker/unraid-update-status.json` entry after recreate (#376).
+- Resolve per-registry Docker credentials from `$DOCKER_CONFIG/config.json` (defaulting to `/root/.docker/config.json`, supporting Docker Hub aliases with no cross-registry fallback) for `DistributionInspect` and `ImagePull`, scrubbing all credential material from logs and error responses (#377).
+
+## [2026.11.07] - 2026-11-19
+
+### Added
+
+- Resolve the current Docker container ID by name after native replacement and show the saved Community Applications catalog link in Docker details (#366).
+
+- Recover interrupted Community Applications installs after a daemon restart and return the same attempt through REST and MCP (#365).
+  Recovery keeps uncertain Docker creates and starts available for polling and preserves started containers after native template edits.
+  Cleanup preserves appdata and containers that have started. Recovery checks the current native template's
+  container name and restores an owned template left in quarantine when a verified start or active replacement needs it.
+  Recovery syncs the native template directory before confirming a successful start.
+  Cleanup waits for Docker to confirm the original container's state after a failed removal.
+
+- Confirm an approved Community Applications install through REST or Streamable HTTP MCP and follow its durable attempt (#364).
+  A successful attempt starts the verified image and saves an Unraid user template for native editing and updates.
+
+- Preview an exact Community Applications Docker install through REST or Streamable HTTP MCP (#363).
+  The preview pins the registry digest, network, fixed port bindings and resolved appdata paths for 15 minutes,
+  and shows which environment variables are set with values redacted.
+
+- Search the host Community Applications Docker catalog and inspect a listing’s redacted template through REST and MCP (#362).
+
+- Select MQTT telemetry topics independently and disable MQTT commands while keeping Home Assistant monitoring.
+  Applying the new settings clears retained records for disabled topics and command controls (#356).
+  Home Assistant receives read-only service status once a minute while MQTT is connected and commands are disabled.
+  Cleanup preserves enabled data and recognizes neighboring agents' payloads when topic prefixes overlap.
+  ZFS pools whose names overlap aggregate topics use a separate state path and retain their discovery IDs.
+
+### Changed
+
+- Measure Go coverage across packages so CI records code exercised by shared tests.
+- Require protected local bind paths for Community Applications installs. Reject writable bind ancestors and report ineligible user-share or remote sources before approval.
+- Settle unresolved Docker requests after a verified host reboot and keep intact install receipts readable if another receipt is damaged.
+
+- Use Dynamix settings rows and theme colors with the plugin’s compact left-aligned layout and switches.
+  Improve helper text contrast in light and dark themes, and preserve saved collection intervals
+  outside the displayed presets (#358).
+- Require aggregate CI validation and align automation with free-tier governance.
+
+### Fixed
+
+- Community Applications checks writable Docker named volumes backed by local bind mounts for appdata overlap and exposed parent directories before approval and before starting a container.
+
+- The Prometheus references `docs/api/rest-api.md` and `docs/api/prometheus.md` now list the 62 metric families
+  that `/metrics` exports, with the correct names, types and labels. They no longer list names that the agent does
+  not export, for example `unraid_memory_free_bytes` and `unraid_parity_check_errors`. The value descriptions,
+  the example response and the PromQL examples now agree with the exporter (#352).
+
+## [2026.11.06] - 2026-11-13
+
+### Added
+
+- Report the GPU memory (VRAM) temperature in the new nullable `memory_temperature_celsius` field. The agent reads
+  the hwmon channel of the GPU's own PCI device with the label `vram` (Intel `xe`) or `mem` (AMD with `radeontop`).
+  The value is `null` if no such channel exists. The agent also exports the `unraid_gpu_memory_temperature_celsius`
+  Prometheus gauge and the `gpu_<index>_memory_temp` Home Assistant sensor (#347).
+- Attribute a fan on the hwmon device of a discrete GPU (PCI display class `0x03xx`) to that GPU.
+  Fan control status and system fans report `role: "gpu"` and the full `pci_id`. Fan control
+  status names the fan after the GPU, for example `Intel Arc Pro B70 Fan` instead of `Fan 1`, so
+  the Prometheus `name` label and the Home Assistant display name of these fans change. Fan IDs,
+  fan control and Home Assistant fan control entity IDs do not change. System fans from
+  `sensors -u` keep their names. The sysfs fallback uses the GPU name, so a GPU fan no longer
+  overwrites a motherboard fan with the same `Fan N` label (#347).
+
+### Fixed
+
+- Intel and AMD GPU discovery now match the PCI display class (`0x03xx`) and the vendor field of
+  `lspci`. Non-display functions, such as a `Non-VGA unclassified device`, an HDMI audio function, or
+  a device with the vendor name only in its subsystem fields, are no longer reported as GPUs.
+  Intel `3D controller` devices are now detected (#346).
+- Report `temperature_celsius` for Intel Arc GPUs on the `xe` driver instead of `null`. The agent reads
+  the hwmon channel with the label `pkg` or `package`, or else the first channel without a `vram` label (#345).
+- MCP `get_health_status` classifies disks from the native status, the SMART status and
+  the temperature, and a current pre-fail SMART attribute counts as a warning. It no longer reports
+  `healthy_disks: 0` for healthy disks. The counts do not
+  include the flash device, the Docker vDisk, the log filesystem or vacant slots. The new
+  `unknown_disks` count shows disks in standby or without a SMART status. `get_diagnostic_summary`
+  uses the same rules for `disk_issues` (#344).
+
 ## [2026.11.05] - 2026-11-12
 
 ### Added

@@ -15,6 +15,293 @@ definitions:
       unraid_version:
         type: string
     type: object
+  communityapps.Attempt:
+    properties:
+      attempt_id:
+        type: string
+      cleanup_details:
+        items:
+          $ref: '#/definitions/communityapps.CleanupIssue'
+        type: array
+      cleanup_failures:
+        items:
+          type: string
+        type: array
+      configuration:
+        $ref: '#/definitions/communityapps.Configuration'
+      container_id:
+        type: string
+      phase:
+        type: string
+      problem:
+        $ref: '#/definitions/communityapps.Problem'
+      state:
+        $ref: '#/definitions/communityapps.AttemptState'
+    type: object
+  communityapps.AttemptState:
+    enum:
+    - pending
+    - running
+    - succeeded
+    - failed
+    type: string
+    x-enum-varnames:
+    - AttemptPending
+    - AttemptRunning
+    - AttemptSucceeded
+    - AttemptFailed
+  communityapps.Bridge:
+    properties:
+      driver:
+        type: string
+      id:
+        type: string
+      internal:
+        type: boolean
+      ipv4:
+        type: boolean
+      ipv6:
+        type: boolean
+      name:
+        type: string
+    type: object
+  communityapps.CleanupIssue:
+    properties:
+      code:
+        type: string
+      container_id:
+        type: string
+      ownership_verified:
+        type: boolean
+      resource:
+        type: string
+      template_file:
+        type: string
+    type: object
+  communityapps.ConfigKind:
+    enum:
+    - port
+    - path
+    - environment
+    type: string
+    x-enum-varnames:
+    - ConfigPort
+    - ConfigPath
+    - ConfigEnvironment
+  communityapps.Configuration:
+    properties:
+      digest:
+        type: string
+      environment:
+        items:
+          $ref: '#/definitions/communityapps.EnvironmentField'
+        type: array
+      image:
+        type: string
+      listing:
+        $ref: '#/definitions/communityapps.Listing'
+      mounts:
+        items:
+          $ref: '#/definitions/communityapps.Mount'
+        type: array
+      name:
+        type: string
+      network:
+        $ref: '#/definitions/communityapps.Bridge'
+      pids_limit:
+        type: integer
+      ports:
+        items:
+          $ref: '#/definitions/communityapps.PortBinding'
+        type: array
+      privileged:
+        type: boolean
+    type: object
+  communityapps.ConfirmRequest:
+    properties:
+      approval_token:
+        type: string
+    type: object
+  communityapps.EnvironmentField:
+    properties:
+      name:
+        type: string
+      set:
+        type: boolean
+    type: object
+  communityapps.Inspection:
+    properties:
+      ca_version:
+        type: string
+      eligibility_issues:
+        items:
+          type: string
+        type: array
+      fields:
+        items:
+          $ref: '#/definitions/communityapps.TemplateField'
+        type: array
+      listing:
+        $ref: '#/definitions/communityapps.Listing'
+      network:
+        type: string
+      onboarding_accepted:
+        type: boolean
+    type: object
+  communityapps.Listing:
+    properties:
+      image:
+        type: string
+      name:
+        type: string
+      publisher:
+        type: string
+      reference:
+        type: string
+      variant:
+        type: string
+    type: object
+  communityapps.Mount:
+    properties:
+      create_directory:
+        type: boolean
+      mode:
+        type: string
+      shared:
+        type: boolean
+      source:
+        type: string
+      target:
+        type: string
+    type: object
+  communityapps.PathOverride:
+    properties:
+      allow_shared:
+        type: boolean
+      source:
+        type: string
+    type: object
+  communityapps.PortBinding:
+    properties:
+      bind_address:
+        type: string
+      container_port:
+        type: integer
+      host_port:
+        type: integer
+      protocol:
+        type: string
+    type: object
+  communityapps.PortOverride:
+    properties:
+      bind_address:
+        type: string
+      host_port:
+        type: integer
+    type: object
+  communityapps.PrepareRequest:
+    properties:
+      environment:
+        additionalProperties:
+          type: string
+        type: object
+      name:
+        type: string
+      network:
+        type: string
+      paths:
+        additionalProperties:
+          $ref: '#/definitions/communityapps.PathOverride'
+        type: object
+      ports:
+        additionalProperties:
+          $ref: '#/definitions/communityapps.PortOverride'
+        type: object
+      reference:
+        type: string
+    type: object
+  communityapps.Preview:
+    properties:
+      approval_token:
+        type: string
+      digest:
+        type: string
+      eligible:
+        type: boolean
+      environment:
+        items:
+          $ref: '#/definitions/communityapps.EnvironmentField'
+        type: array
+      expires_at:
+        type: string
+      image:
+        type: string
+      issues:
+        items:
+          type: string
+        type: array
+      listing:
+        $ref: '#/definitions/communityapps.Listing'
+      mounts:
+        items:
+          $ref: '#/definitions/communityapps.Mount'
+        type: array
+      name:
+        type: string
+      network:
+        $ref: '#/definitions/communityapps.Bridge'
+      pids_limit:
+        type: integer
+      plan_id:
+        type: string
+      ports:
+        items:
+          $ref: '#/definitions/communityapps.PortBinding'
+        type: array
+      privileged:
+        type: boolean
+    type: object
+  communityapps.Problem:
+    properties:
+      code:
+        type: string
+      message:
+        type: string
+    type: object
+  communityapps.SearchResult:
+    properties:
+      ca_version:
+        type: string
+      listings:
+        items:
+          $ref: '#/definitions/communityapps.Listing'
+        type: array
+      total:
+        type: integer
+    type: object
+  communityapps.TemplateField:
+    properties:
+      default:
+        type: string
+      has_default:
+        type: boolean
+      has_value:
+        type: boolean
+      kind:
+        $ref: '#/definitions/communityapps.ConfigKind'
+      masked:
+        type: boolean
+      mode:
+        type: string
+      name:
+        type: string
+      required:
+        type: boolean
+      target:
+        type: string
+      value:
+        type: string
+    type: object
   dto.AccessURL:
     properties:
       ipv4:
@@ -714,8 +1001,166 @@ definitions:
       timestamp:
         type: string
     type: object
+  dto.ContainerDetail:
+    properties:
+      catalog_link:
+        description: CatalogLink comes from the native Unraid user template. Omitted
+          means unknown.
+        example: https://example.com/templates/plex.xml
+        type: string
+      compose_config_files:
+        items:
+          type: string
+        type: array
+      compose_project:
+        description: Compose metadata — populated exclusively from com.docker.compose.*
+          labels.
+        example: media
+        type: string
+      compose_service:
+        example: plex
+        type: string
+      compose_working_dir:
+        example: /boot/config/plugins/compose.manager/projects/media
+        type: string
+      configured_memory_limit_bytes:
+        description: |-
+          ConfiguredMemoryLimit is the Docker hard cap in bytes. Zero means unlimited.
+          Omitted means unavailable. MemoryLimit remains the live statistics denominator.
+        example: 536870912
+        type: integer
+      cpu_percent:
+        example: 5.2
+        type: number
+      health:
+        allOf:
+        - $ref: '#/definitions/dto.ContainerHealthStatus'
+        description: Health describes the live runtime health state of the container
+          when inspected.
+      id:
+        example: abc123def456
+        type: string
+      image:
+        example: plexinc/pms-docker:latest
+        type: string
+      ip_address:
+        example: 172.17.0.2
+        type: string
+      mac_address:
+        description: Container MAC (Docker 29 / Unraid 7.3 fixed-MAC support)
+        example: 02:42:ac:11:00:02
+        type: string
+      memory_display:
+        example: 1 GiB / 8 GiB
+        type: string
+      memory_limit_bytes:
+        example: 8589934592
+        type: integer
+      memory_percent:
+        example: 12.5
+        type: number
+      memory_usage_bytes:
+        example: 1073741824
+        type: integer
+      memory_usage_mb:
+        example: 1024
+        type: number
+      name:
+        example: plex
+        type: string
+      network_mode:
+        example: bridge
+        type: string
+      network_rx_bytes:
+        example: 104857600
+        type: integer
+      network_rx_bytes_per_sec:
+        example: 1024
+        type: number
+      network_tx_bytes:
+        example: 52428800
+        type: integer
+      network_tx_bytes_per_sec:
+        example: 512
+        type: number
+      networks:
+        description: Networks lists running-container attachments in network-name
+          order.
+        items:
+          $ref: '#/definitions/dto.ContainerNetworkAttachment'
+        type: array
+      port_mappings:
+        items:
+          type: string
+        type: array
+      ports:
+        items:
+          $ref: '#/definitions/dto.PortMapping'
+        type: array
+      restart_count:
+        example: 0
+        type: integer
+      restart_policy:
+        example: unless-stopped
+        type: string
+      source_status:
+        $ref: '#/definitions/dto.SourceStatus'
+      state:
+        example: running
+        type: string
+      status:
+        example: Up 2 days
+        type: string
+      timestamp:
+        type: string
+      update_available:
+        description: null when not yet checked / registry unreachable (field omitted
+          in JSON)
+        type: boolean
+      update_checked:
+        type: string
+      update_status:
+        description: Update status — populated by merging the DockerUpdate collector's
+          cache at read time.
+        example: up_to_date
+        type: string
+      uptime:
+        example: 2 days
+        type: string
+      version:
+        example: 1.40.1
+        type: string
+      volume_mappings:
+        items:
+          $ref: '#/definitions/dto.VolumeMapping'
+        type: array
+    type: object
+  dto.ContainerHealthStatus:
+    properties:
+      failing_streak:
+        type: integer
+      last_check:
+        type: string
+      status:
+        type: string
+    type: object
   dto.ContainerInfo:
     properties:
+      compose_config_files:
+        items:
+          type: string
+        type: array
+      compose_project:
+        description: Compose metadata — populated exclusively from com.docker.compose.*
+          labels.
+        example: media
+        type: string
+      compose_service:
+        example: plex
+        type: string
+      compose_working_dir:
+        example: /boot/config/plugins/compose.manager/projects/media
+        type: string
       configured_memory_limit_bytes:
         description: |-
           ConfiguredMemoryLimit is the Docker hard cap in bytes. Zero means unlimited.
@@ -831,19 +1276,40 @@ definitions:
       container_name:
         example: plex
         type: string
+      contains:
+        type: string
       line_count:
         example: 100
         type: integer
       logs:
+        type: string
+      next_cursor:
         type: string
       since:
         example: "2026-02-17T00:00:00Z"
         type: string
       timestamp:
         type: string
+      truncated:
+        type: boolean
+      until:
+        example: "2026-02-17T01:00:00Z"
+        type: string
+    type: object
+  dto.ContainerNetworkAttachRequest:
+    properties:
+      confirm:
+        type: boolean
+      gw_priority:
+        type: integer
+      network:
+        type: string
     type: object
   dto.ContainerNetworkAttachment:
     properties:
+      gw_priority:
+        example: -1
+        type: integer
       ip_address:
         example: 172.17.0.2
         type: string
@@ -921,19 +1387,39 @@ definitions:
       container_name:
         example: plex
         type: string
+      current_image_id:
+        type: string
+      decision:
+        type: string
+      dry_run:
+        type: boolean
+      expected_digest:
+        type: string
       image:
         example: plexinc/pms-docker:latest
         type: string
+      image_changed:
+        type: boolean
       message:
         example: Container updated successfully
         type: string
       new_digest:
         type: string
+      platform:
+        type: string
       previous_digest:
+        type: string
+      pulled:
+        type: boolean
+      reason:
         type: string
       recreated:
         example: true
         type: boolean
+      resolved_digest:
+        type: string
+      target_image_id:
+        type: string
       timestamp:
         type: string
       updated:
@@ -1685,12 +2171,20 @@ definitions:
       name:
         example: CPU Fan
         type: string
+      pci_id:
+        description: full PCI ID of the GPU when role is "gpu"
+        example: "0000:04:00.0"
+        type: string
       pwm_percent:
         example: 71
         type: integer
       pwm_value:
         example: 180
         type: integer
+      role:
+        description: '"gpu" for a fan on a display-class PCI device (a discrete GPU)'
+        example: gpu
+        type: string
       rpm:
         example: 1200
         type: integer
@@ -1718,6 +2212,15 @@ definitions:
         type: string
       name:
         example: CPU Fan
+        type: string
+      pci_id:
+        description: PCIID is the full PCI ID of the GPU when Role is "gpu".
+        example: "0000:04:00.0"
+        type: string
+      role:
+        description: Role is "gpu" for a fan on a display-class PCI device (a discrete
+          GPU).
+        example: gpu
         type: string
       rpm:
         example: 1200
@@ -1918,6 +2421,12 @@ definitions:
           → AMD order)
         example: 0
         type: integer
+      memory_temperature_celsius:
+        description: VRAM temperature from the hwmon of the GPU's PCI device. Null
+          when not measured.
+        example: 50
+        type: number
+        x-nullable: true
       memory_total_bytes:
         description: Null when not measured.
         example: 10737418240
@@ -3740,6 +4249,18 @@ definitions:
     type: object
   dto.ProcessList:
     properties:
+      compact:
+        example: false
+        type: boolean
+      has_more:
+        example: false
+        type: boolean
+      limit:
+        example: 50
+        type: integer
+      offset:
+        example: 0
+        type: integer
       processes:
         items:
           $ref: '#/definitions/dto.ProcessInfo'
@@ -5224,6 +5745,10 @@ definitions:
     type: object
   dto.UserScriptExecuteRequest:
     properties:
+      args:
+        items:
+          type: string
+        type: array
       background:
         type: boolean
       wait:
@@ -5231,14 +5756,22 @@ definitions:
     type: object
   dto.UserScriptExecuteResponse:
     properties:
+      args:
+        items:
+          type: string
+        type: array
       error:
         type: string
+      exit_code:
+        type: integer
       message:
         type: string
       output:
         type: string
       pid:
         type: integer
+      script_name:
+        type: string
       success:
         type: boolean
     type: object
@@ -6738,6 +7271,218 @@ paths:
       summary: Get all collectors status
       tags:
       - Collectors
+  /community-applications:
+    get:
+      description: Search the host's filtered Community Applications Docker catalog
+      parameters:
+      - description: Search term (maximum 256 bytes)
+        in: query
+        name: q
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/communityapps.SearchResult'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+      summary: Search Community Applications
+      tags:
+      - Community Applications
+  /community-applications/{reference}:
+    get:
+      description: Show the exact listing's editable fields and known install eligibility
+        issues
+      parameters:
+      - description: Listing reference from search
+        in: path
+        name: reference
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/communityapps.Inspection'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+      summary: Inspect a Community Applications listing
+      tags:
+      - Community Applications
+  /community-applications/install-attempts/{id}:
+    get:
+      description: Return durable progress or the final install result, including
+        any cleanup details after recovery.
+      parameters:
+      - description: Install attempt ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/communityapps.Attempt'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+      summary: Get a Community Applications install attempt
+      tags:
+      - Community Applications
+  /community-applications/install-plans:
+    post:
+      consumes:
+      - application/json
+      description: Resolve exact effective settings and an image digest without installing
+      parameters:
+      - description: Listing and declared overrides
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/communityapps.PrepareRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/communityapps.Preview'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "501":
+          description: Not Implemented
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+      security:
+      - BearerAuth: []
+      summary: Prepare a Community Applications install
+      tags:
+      - Community Applications
+  /community-applications/install-plans/{id}/confirm:
+    post:
+      consumes:
+      - application/json
+      description: Claim one approved plan and return its durable attempt. Repeat
+        the same approval to retrieve the original attempt.
+      parameters:
+      - description: Pending install plan ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Exact approval token from the reviewed preview
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/communityapps.ConfirmRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/communityapps.Attempt'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "410":
+          description: Gone
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/communityapps.Problem'
+      security:
+      - BearerAuth: []
+      summary: Confirm a Community Applications install
+      tags:
+      - Community Applications
   /cpu/governor:
     post:
       consumes:
@@ -6915,7 +7660,8 @@ paths:
       - Docker
   /docker/{id}:
     get:
-      description: Read information about a specific Docker container by ID or name
+      description: Resolve the live Docker container by ID or name and show its native
+        catalog link when available
       parameters:
       - description: Container ID or name
         in: path
@@ -6928,9 +7674,13 @@ paths:
         "200":
           description: Container information
           schema:
-            $ref: '#/definitions/dto.ContainerInfo'
+            $ref: '#/definitions/dto.ContainerDetail'
         "404":
           description: Container not found
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: Docker container information unavailable
           schema:
             $ref: '#/definitions/dto.Response'
       summary: Get specific Docker container
@@ -7003,22 +7753,43 @@ paths:
       - Docker
   /docker/{id}/logs:
     get:
-      description: Read stdout/stderr logs from a specific Docker container (equivalent
-        to docker logs)
+      description: Read stdout/stderr logs from a specific Docker container. Supports
+        legacy tail mode and forward-window pagination via until, contains, cursor,
+        and limit.
       parameters:
       - description: Container ID or name
         in: path
         name: id
         required: true
         type: string
-      - description: 'Number of recent lines (default: 100, max: 5000)'
+      - description: 'Number of recent lines in legacy tail mode (default: 100, max:
+          5000)'
         in: query
         name: tail
         type: integer
-      - description: Only logs since this timestamp (RFC3339)
+      - description: Only logs since this timestamp (RFC3339/RFC3339Nano)
         in: query
         name: since
         type: string
+      - description: Forward window end timestamp (RFC3339/RFC3339Nano); enables window
+          mode
+        in: query
+        name: until
+        type: string
+      - description: Case-sensitive substring filter in forward window mode
+        in: query
+        name: contains
+        type: string
+      - description: Pagination cursor from previous response next_cursor; enables
+          window mode
+        in: query
+        name: cursor
+        type: string
+      - description: 'Maximum matching lines in forward window mode (default: 100,
+          max: 5000)'
+        in: query
+        name: limit
+        type: integer
       - description: Include timestamps in output
         in: query
         name: timestamps
@@ -7031,7 +7802,7 @@ paths:
           schema:
             $ref: '#/definitions/dto.ContainerLogs'
         "400":
-          description: Invalid container reference
+          description: Invalid container reference or window parameter
           schema:
             $ref: '#/definitions/dto.Response'
         "500":
@@ -7039,6 +7810,52 @@ paths:
           schema:
             $ref: '#/definitions/dto.Response'
       summary: Get Docker container logs
+      tags:
+      - Docker
+  /docker/{id}/networks/attach:
+    post:
+      consumes:
+      - application/json
+      description: Connect an existing Docker container to an existing Docker network
+        with optional gateway priority (nonzero requires Docker Engine API >= 1.48).
+        Requires confirm=true.
+      parameters:
+      - description: Container ID or name
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Target network, optional gw_priority, and confirm=true
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.ContainerNetworkAttachRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Network attachment verified (data contains ContainerNetworkAttachResult)
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "400":
+          description: Invalid request, missing confirmation, or unsupported Docker
+            API version
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "404":
+          description: Container or network not found
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "409":
+          description: Network already attached or operation in progress
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to attach network
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Attach a container to an existing Docker network
       tags:
       - Docker
   /docker/{id}/pause:
@@ -7241,13 +8058,18 @@ paths:
       - Docker
   /docker/{id}/update:
     post:
-      description: Pull latest image and recreate the container with the updated image
+      description: Pull latest image and recreate the container with the updated image.
+        Long pulls clear HTTP write deadlines so synchronous updates complete cleanly.
       parameters:
       - description: Container ID or name
         in: path
         name: id
         required: true
         type: string
+      - description: Recreate container even if the image is unchanged
+        in: query
+        name: force
+        type: boolean
       produces:
       - application/json
       responses:
@@ -7256,11 +8078,23 @@ paths:
           schema:
             $ref: '#/definitions/dto.ContainerUpdateResult'
         "400":
-          description: Invalid container reference
+          description: Invalid container reference or configuration
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "404":
+          description: Container not found
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "409":
+          description: Container update already in progress
           schema:
             $ref: '#/definitions/dto.Response'
         "500":
           description: Failed to update container
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "502":
+          description: Upstream registry authentication or pull error
           schema:
             $ref: '#/definitions/dto.Response'
       summary: Update a specific container
@@ -7321,7 +8155,8 @@ paths:
   /docker/update-all:
     post:
       description: Check all containers for updates and update those that have updates
-        available
+        available. Long pulls clear HTTP write deadlines so synchronous bulk updates
+        complete cleanly.
       produces:
       - application/json
       responses:
@@ -8535,16 +9370,42 @@ paths:
       - Plugins
   /processes:
     get:
-      description: Get all running processes on the Unraid server
+      description: Get running processes on the Unraid server with optional server-side
+        filtering, pagination, and compact projection
       parameters:
-      - description: 'Sort by: cpu, memory, or pid (default: cpu)'
+      - description: 'Sort by: cpu, memory, pid, or name (default: cpu)'
         in: query
         name: sort_by
         type: string
-      - description: 'Max processes to return (default: 50)'
+      - description: 'Max processes to return (default: 50, max: 500)'
         in: query
         name: limit
         type: integer
+      - description: 'Zero-based pagination offset (default: 0)'
+        in: query
+        name: offset
+        type: integer
+      - description: Case-insensitive substring filter matched against process command
+        in: query
+        name: name
+        type: string
+      - description: Case-insensitive substring filter matched against process command
+        in: query
+        name: command
+        type: string
+      - description: Exact process ID filter
+        in: query
+        name: pid
+        type: integer
+      - description: Exact username filter
+        in: query
+        name: user
+        type: string
+      - description: Compact output (pid, user, cpu_percent, memory_percent, command);
+          defaults to true when filtering
+        in: query
+        name: compact
+        type: boolean
       produces:
       - application/json
       responses:
@@ -8552,6 +9413,10 @@ paths:
           description: Process list
           schema:
             $ref: '#/definitions/dto.ProcessList'
+        "400":
+          description: Invalid query parameter
+          schema:
+            $ref: '#/definitions/dto.Response'
         "500":
           description: Failed to list processes
           schema:
@@ -9283,14 +10148,15 @@ paths:
     post:
       consumes:
       - application/json
-      description: Run a user script by name
+      description: Run a user script by name with optional execution mode and positional
+        arguments passed directly via argv without shell interpolation
       parameters:
       - description: Script name
         in: path
         name: name
         required: true
         type: string
-      - description: Execution options
+      - description: Execution options and optional positional args
         in: body
         name: options
         schema:
@@ -9300,6 +10166,11 @@ paths:
       responses:
         "200":
           description: Execution result
+          schema:
+            $ref: '#/definitions/dto.UserScriptExecuteResponse'
+        "400":
+          description: Invalid script name, malformed body, unknown fields, or invalid
+            args
           schema:
             $ref: '#/definitions/dto.UserScriptExecuteResponse'
         "500":

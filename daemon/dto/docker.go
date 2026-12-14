@@ -11,6 +11,8 @@ const (
 
 // ContainerInfo contains Docker container information
 type ContainerInfo struct {
+	// FullID identifies the collected container across replacements. Public responses use ID.
+	FullID      string `json:"-"`
 	ID          string `json:"id" example:"abc123def456"`
 	Name        string `json:"name" example:"plex"`
 	Image       string `json:"image" example:"plexinc/pms-docker:latest"`
@@ -41,6 +43,11 @@ type ContainerInfo struct {
 	RestartPolicy         string          `json:"restart_policy" example:"unless-stopped"`
 	Uptime                string          `json:"uptime" example:"2 days"`
 	RestartCount          int             `json:"restart_count" example:"0"`
+	// Compose metadata — populated exclusively from com.docker.compose.* labels.
+	ComposeProject     string   `json:"compose_project,omitempty" example:"media"`
+	ComposeService     string   `json:"compose_service,omitempty" example:"plex"`
+	ComposeWorkingDir  string   `json:"compose_working_dir,omitempty" example:"/boot/config/plugins/compose.manager/projects/media"`
+	ComposeConfigFiles []string `json:"compose_config_files,omitempty"`
 	// Update status — populated by merging the DockerUpdate collector's cache at read time.
 	UpdateStatus    string     `json:"update_status" example:"up_to_date"` // see UpdateStatus* constants
 	UpdateAvailable *bool      `json:"update_available,omitempty"`         // null when not yet checked / registry unreachable (field omitted in JSON)
@@ -50,6 +57,15 @@ type ContainerInfo struct {
 	SourceStatus *SourceStatus `json:"source_status,omitempty"`
 }
 
+// ContainerDetail describes an individual container after resolving its live identity.
+type ContainerDetail struct {
+	ContainerInfo
+	// CatalogLink comes from the native Unraid user template. Omitted means unknown.
+	CatalogLink string `json:"catalog_link,omitempty" example:"https://example.com/templates/plex.xml"`
+	// Health describes the live runtime health state of the container when inspected.
+	Health *ContainerHealthStatus `json:"health,omitempty"`
+}
+
 // ContainerNetworkAttachment describes one Docker network endpoint.
 type ContainerNetworkAttachment struct {
 	Network     string `json:"network" example:"bridge"`
@@ -57,6 +73,184 @@ type ContainerNetworkAttachment struct {
 	IPAddress   string `json:"ip_address" example:"172.17.0.2"`
 	IPv6Address string `json:"ipv6_address,omitempty" example:"2001:db8::2"`
 	MACAddress  string `json:"mac_address,omitempty" example:"02:42:ac:11:00:02"`
+	GwPriority  int    `json:"gw_priority,omitempty" example:"-1"`
+}
+
+// ComposeMetadata holds Docker Compose labels for a Compose-managed container.
+type ComposeMetadata struct {
+	Project     string   `json:"project" example:"media"`
+	Service     string   `json:"service,omitempty" example:"plex"`
+	WorkingDir  string   `json:"working_dir,omitempty" example:"/boot/config/plugins/compose.manager/projects/media"`
+	ConfigFiles []string `json:"config_files,omitempty"`
+}
+
+// ComposeProjectSummary aggregates containers belonging to a single Compose project.
+type ComposeProjectSummary struct {
+	Project      string          `json:"project" example:"media"`
+	WorkingDir   string          `json:"working_dir,omitempty"`
+	ConfigFiles  []string        `json:"config_files,omitempty"`
+	Services     []string        `json:"services"`
+	Containers   []ContainerInfo `json:"containers"`
+	RunningCount int             `json:"running_count" example:"2"`
+	TotalCount   int             `json:"total_count" example:"2"`
+}
+
+// ComposeProjectListResponse is returned by list_containers when group_by_compose=true.
+type ComposeProjectListResponse struct {
+	Projects   []ComposeProjectSummary `json:"projects"`
+	Standalone []ContainerInfo         `json:"standalone"`
+}
+
+// ComposeProjectsResponse is returned by the list_compose_projects tool.
+type ComposeProjectsResponse struct {
+	Projects        []ComposeProjectSummary `json:"projects"`
+	ProjectCount    int                     `json:"project_count" example:"2"`
+	StandaloneCount int                     `json:"standalone_count" example:"3"`
+}
+
+// ComposeRecreateResult contains the outcome of a guarded docker compose recreate operation.
+type ComposeRecreateResult struct {
+	ContainerID    string    `json:"container_id"`
+	ContainerName  string    `json:"container_name"`
+	NewContainerID string    `json:"new_container_id,omitempty"`
+	Project        string    `json:"project"`
+	Service        string    `json:"service"`
+	WorkingDir     string    `json:"working_dir,omitempty"`
+	ConfigFiles    []string  `json:"config_files"`
+	Recreated      bool      `json:"recreated"`
+	Message        string    `json:"message"`
+	Timestamp      time.Time `json:"timestamp"`
+}
+
+// ContainerEnvEntry represents a single inspected container environment entry.
+// Value is nil when Unset is true (no "=" present in container Env); an empty
+// string value (KEY=) has a non-nil pointer to "" so callers can distinguish empty vs unset.
+type ContainerEnvEntry struct {
+	Key      string  `json:"key"`
+	Value    *string `json:"value,omitempty"`
+	Unset    bool    `json:"unset,omitempty"`
+	Redacted bool    `json:"redacted,omitempty"`
+}
+
+// ContainerMountConfig describes an effective mount inspected on a container.
+type ContainerMountConfig struct {
+	Type        string `json:"type"`
+	Name        string `json:"name,omitempty"`
+	Source      string `json:"source,omitempty"`
+	Destination string `json:"destination"`
+	Driver      string `json:"driver,omitempty"`
+	Mode        string `json:"mode"`
+	RW          bool   `json:"rw"`
+	Propagation string `json:"propagation,omitempty"`
+}
+
+// ContainerNetworkConfig describes an inspected container network attachment.
+type ContainerNetworkConfig struct {
+	Network     string   `json:"network"`
+	NetworkID   string   `json:"network_id"`
+	IPAddress   string   `json:"ip_address,omitempty"`
+	IPv6Address string   `json:"ipv6_address,omitempty"`
+	MACAddress  string   `json:"mac_address,omitempty"`
+	Gateway     string   `json:"gateway,omitempty"`
+	GwPriority  int      `json:"gw_priority,omitempty"`
+	Aliases     []string `json:"aliases,omitempty"`
+}
+
+// ContainerRestartPolicyConfig describes a container's restart policy.
+type ContainerRestartPolicyConfig struct {
+	Name              string `json:"name"`
+	MaximumRetryCount int    `json:"maximum_retry_count,omitempty"`
+}
+
+// ContainerHealthcheckConfig describes a container's configured healthcheck.
+type ContainerHealthcheckConfig struct {
+	Test          []string `json:"test,omitempty"`
+	Interval      string   `json:"interval,omitempty"`
+	Timeout       string   `json:"timeout,omitempty"`
+	StartPeriod   string   `json:"start_period,omitempty"`
+	StartInterval string   `json:"start_interval,omitempty"`
+	Retries       int      `json:"retries,omitempty"`
+}
+
+// ContainerSecurityConfig describes the live runtime security and filesystem controls
+// applied to a Docker container from HostConfig / Config / AppArmorProfile.
+type ContainerSecurityConfig struct {
+	ReadOnly        bool     `json:"read_only"`
+	Privileged      bool     `json:"privileged"`
+	User            string   `json:"user"`
+	GroupAdd        []string `json:"group_add"`
+	CapAdd          []string `json:"cap_add"`
+	CapDrop         []string `json:"cap_drop"`
+	SecurityOpt     []string `json:"security_opt"`
+	NoNewPrivileges bool     `json:"no_new_privileges"`
+	Seccomp         string   `json:"seccomp"`
+	AppArmor        string   `json:"apparmor"`
+}
+
+// ContainerImageInfo describes the resolved image identity and platform of a container.
+type ContainerImageInfo struct {
+	Ref          string `json:"ref"`
+	ImageID      string `json:"image_id,omitempty"`
+	Digest       string `json:"digest,omitempty"`
+	Architecture string `json:"architecture,omitempty"`
+	OS           string `json:"os,omitempty"`
+}
+
+// ContainerHealthStatus describes the live runtime health state of a container.
+// Status is "starting", "healthy", "unhealthy", or "none" when no healthcheck is active.
+type ContainerHealthStatus struct {
+	Status        string     `json:"status"`
+	FailingStreak int        `json:"failing_streak"`
+	LastCheck     *time.Time `json:"last_check,omitempty"`
+}
+
+// ContainerConfigInfo holds the live inspected effective configuration of a container.
+type ContainerConfigInfo struct {
+	ContainerID   string                       `json:"container_id"`
+	FullID        string                       `json:"full_id"`
+	ContainerName string                       `json:"container_name"`
+	Image         string                       `json:"image"`
+	ImageInfo     *ContainerImageInfo          `json:"image_info,omitempty"`
+	State         string                       `json:"state"`
+	Health        ContainerHealthStatus        `json:"health"`
+	Security      ContainerSecurityConfig      `json:"security"`
+	Env           []ContainerEnvEntry          `json:"env"`
+	EnvRedacted   bool                         `json:"env_redacted"`
+	Labels        map[string]string            `json:"labels"`
+	Cmd           []string                     `json:"cmd"`
+	Entrypoint    []string                     `json:"entrypoint"`
+	User          string                       `json:"user,omitempty"`
+	WorkingDir    string                       `json:"working_dir,omitempty"`
+	Mounts        []ContainerMountConfig       `json:"mounts"`
+	Networks      []ContainerNetworkConfig     `json:"networks"`
+	RestartPolicy ContainerRestartPolicyConfig `json:"restart_policy"`
+	Healthcheck   *ContainerHealthcheckConfig  `json:"healthcheck,omitempty"`
+	Compose       *ComposeMetadata             `json:"compose,omitempty"`
+	Timestamp     time.Time                    `json:"timestamp"`
+}
+
+// ContainerNetworkAttachRequest is the request body for POST /docker/{id}/networks/attach.
+type ContainerNetworkAttachRequest struct {
+	Network    string `json:"network"`
+	GwPriority *int   `json:"gw_priority,omitempty"`
+	Confirm    bool   `json:"confirm"`
+}
+
+// ContainerNetworkAttachResult describes the verified result of attaching a container to a Docker network.
+type ContainerNetworkAttachResult struct {
+	ContainerID       string    `json:"container_id"`
+	ContainerName     string    `json:"container_name"`
+	NetworkID         string    `json:"network_id"`
+	NetworkName       string    `json:"network_name"`
+	IPAddress         string    `json:"ip_address,omitempty"`
+	IPv6Address       string    `json:"ipv6_address,omitempty"`
+	MACAddress        string    `json:"mac_address,omitempty"`
+	GwPriority        int       `json:"gw_priority,omitempty"`
+	StartedAt         string    `json:"started_at,omitempty"`
+	PreservedNetworks []string  `json:"preserved_networks,omitempty"`
+	EngineAPIVersion  string    `json:"engine_api_version,omitempty"`
+	Message           string    `json:"message"`
+	Timestamp         time.Time `json:"timestamp"`
 }
 
 // PortMapping represents a port mapping
@@ -104,8 +298,18 @@ type ContainerUpdateResult struct {
 	Image          string    `json:"image" example:"plexinc/pms-docker:latest"`
 	PreviousDigest string    `json:"previous_digest,omitempty"`
 	NewDigest      string    `json:"new_digest,omitempty"`
+	CurrentImageID string    `json:"current_image_id,omitempty"`
+	TargetImageID  string    `json:"target_image_id,omitempty"`
+	ResolvedDigest string    `json:"resolved_digest,omitempty"`
+	ExpectedDigest string    `json:"expected_digest,omitempty"`
+	Platform       string    `json:"platform,omitempty"`
+	Pulled         bool      `json:"pulled"`
+	ImageChanged   *bool     `json:"image_changed,omitempty"`
 	Updated        bool      `json:"updated" example:"true"`
 	Recreated      bool      `json:"recreated" example:"true"`
+	DryRun         bool      `json:"dry_run,omitempty"`
+	Decision       string    `json:"decision,omitempty"`
+	Reason         string    `json:"reason,omitempty"`
 	Message        string    `json:"message" example:"Container updated successfully"`
 	Timestamp      time.Time `json:"timestamp"`
 }
@@ -177,5 +381,9 @@ type ContainerLogs struct {
 	Logs          string    `json:"logs"`
 	LineCount     int       `json:"line_count" example:"100"`
 	Since         string    `json:"since,omitempty" example:"2026-02-17T00:00:00Z"`
+	Until         string    `json:"until,omitempty" example:"2026-02-17T01:00:00Z"`
+	Contains      string    `json:"contains,omitempty"`
+	NextCursor    string    `json:"next_cursor,omitempty"`
+	Truncated     bool      `json:"truncated,omitempty"`
 	Timestamp     time.Time `json:"timestamp"`
 }
