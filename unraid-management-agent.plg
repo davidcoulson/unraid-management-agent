@@ -10,8 +10,8 @@
     <!ENTITY launch      "Settings/unraid-management-agent">
     <!ENTITY bundle      "&name;-&version;.tgz">
     <!ENTITY bundleURL   "&gitURL;/releases/download/v&version;/&bundle;">
-    <!ENTITY md5         "f2647bfb9030bdc7fb3334c089e41571"> <!-- pragma: allowlist secret -->
-    <!ENTITY sha256      "45a69632b0c4bfa72c630ef54f369fdca6094c53982995d666c24d186f5466cc"> <!-- pragma: allowlist secret -->
+    <!ENTITY md5         "aa1797dadafa342a81e284959076e90a"> <!-- pragma: allowlist secret -->
+    <!ENTITY sha256      "294462108ab88c4bdef79c6d043f2caca399ea712cfeb1a6b621d8c63017354b"> <!-- pragma: allowlist secret -->
 ]>
 
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="server" min="7.2.0" pluginURL="&pluginURL;" support="&supportURL;" project="&gitURL;" readme="&gitURL;#readme">
