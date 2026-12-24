@@ -3,15 +3,15 @@
 <!DOCTYPE PLUGIN [
     <!ENTITY name        "unraid-management-agent">
     <!ENTITY author      "Ruaan Deysel">
-    <!ENTITY version     "2026.12.14.01">
+    <!ENTITY version     "2026.12.24.1">
     <!ENTITY gitURL      "https://github.com/davidcoulson/&name;">
     <!ENTITY pluginURL   "&gitURL;/raw/release/fork/&name;.plg">
     <!ENTITY supportURL  "https://forums.unraid.net/topic/196675-plugin-unraid-management-agent">
     <!ENTITY launch      "Settings/unraid-management-agent">
     <!ENTITY bundle      "&name;-&version;.tgz">
     <!ENTITY bundleURL   "&gitURL;/releases/download/v&version;/&bundle;">
-    <!ENTITY md5         "aa1797dadafa342a81e284959076e90a"> <!-- pragma: allowlist secret -->
-    <!ENTITY sha256      "294462108ab88c4bdef79c6d043f2caca399ea712cfeb1a6b621d8c63017354b"> <!-- pragma: allowlist secret -->
+    <!ENTITY md5         "48ba178e3fead969f6c36f11ee6dabb7"> <!-- pragma: allowlist secret -->
+    <!ENTITY sha256      "dd98ee27965181ec0e9be086fa8c79705c3a72611cdd218eb2c565e8dc5212b6"> <!-- pragma: allowlist secret -->
 ]>
 
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="server" min="7.2.0" pluginURL="&pluginURL;" support="&supportURL;" project="&gitURL;" readme="&gitURL;#readme">
@@ -21,22 +21,16 @@ Monitor and control your Unraid system via REST API, WebSocket, MCP, Prometheus,
 </DESCRIPTION>
 
 <CHANGES>
-### 2026.12.02
+### 2026.12.24.1
 
 ### Added
 
-- Extend `get_container_config` with live `HostConfig` security controls (`security`: `read_only`, `privileged`, `user`, `group_add`, `cap_add`, `cap_drop`, `security_opt`, `no_new_privileges`, `seccomp`, `apparmor`), resolved `image_info` (`ref`, `image_id`, `digest`, `architecture`, `os`), structured runtime `health` (`status`, `failing_streak`, `last_check` with explicit `"none"` when unconfigured, also exposed on `get_container_info` / `GET /api/v1/docker/{id}`), and normalized `"ro"`/`"rw"` mount modes including Docker secret bind mounts (#391).
-- Add server-side filtering (`name`, `command`, `pid`, `user`), deterministic `offset`/`limit` pagination (`total_count`, `offset`, `limit`, `has_more`), `compact` projection (defaulting to `true` for filtered lookups and `false` for unfiltered top-N calls), and working `sort_by="name"` sorting to MCP `list_processes` and `GET /api/v1/processes`, while separating `list_process_io` into its own `MCPProcessIOArgs` schema (#392).
+- Docker container and VM icons over REST and WebSocket (`icon_url`, `has_local_icon`, `icon_hash`), with `GET /api/v1/docker/{id}/icon` and `GET /api/v1/vm/{id}/icon`.
 
 ### Fixed
 
-- Retry failed initial MQTT broker connections in the background every 10 seconds when `AutoReconnect` is enabled without holding the client mutex or blocking agent startup, always wire `apiServer.SetMQTTClient` and `subscribeMQTTEvents` when MQTT is enabled, keep `GetStatus()` non-blocking with accurate `last_error`, and cleanly stop active retry loops on `Disconnect()` or context cancellation (#387).
-- Treat Community Applications build `2026.07.21` as a minimum supported version (`&gt;= 2026.07.21`, accepting optional lowercase hotfix suffixes such as `2026.07.21a` or `2026.11.22b`) instead of an exact version pin, report the host's actual parsed `ca_version` in search and inspect results, and update `ErrCatalogUnsupported` to state `CA 2026.07.21 and later` (#388).
-- Detect the NUT3 plugin (`/usr/local/emhttp/plugins/nut3`, `/boot/config/plugins/nut3/nut3.cfg`), generic NUT plugin layouts, and actively running NUT daemons (`upsd`/`upsmon` via PID files or `/proc/*/comm`) in `HardwareProbe.CheckNUT`/`CheckUPS` (preserving read-only, zero-subprocess capability probing) and `NUTCollector`, resolving `hardware.nut` remaining `absent` on NUT3 installations (#393).
-
-### Security
-
-- Upgrade `golang.org/x/net` to `v0.65.0` (and aligned `golang.org/x/*` dependencies) to remediate `GO-2026-7051` (excessive CPU consumption in IDNA processing).
+- Cancelled plugin update checks no longer leave files in `/tmp` that fill the RAM disk.
+- CPU temperature is reported on AMD Ryzen and EPYC systems, where it read 0.
 </CHANGES>
 
 <!--
