@@ -13,7 +13,45 @@ import (
 	"unicode/utf8"
 )
 
+// ManifestLimit is the maximum permitted size in bytes of a .plg XML manifest (1 MiB).
+const ManifestLimit = manifestLimit
+
 const manifestLimit = 1 << 20
+
+// ManifestInfo holds identity and compatibility metadata parsed from a .plg XML manifest.
+type ManifestInfo struct {
+	Name    string
+	Author  string
+	Version string
+	URL     string
+	Min     string
+	Max     string
+	Files   []string // Name of each FILE element that has one
+}
+
+// ParseManifestFile parses a local .plg regular file using the same 1 MiB size
+// limit and XXE-safe literal-only DOCTYPE entity expansion as inventory discovery.
+func ParseManifestFile(path string) (ManifestInfo, error) {
+	m, _, err := parseManifest(path)
+	if err != nil {
+		return ManifestInfo{}, err
+	}
+	var files []string
+	for _, file := range m.Files {
+		if file.Name != "" {
+			files = append(files, file.Name)
+		}
+	}
+	return ManifestInfo{
+		Name:    m.Name,
+		Author:  m.Author,
+		Version: m.Version,
+		URL:     m.URL,
+		Min:     m.Min,
+		Max:     m.Max,
+		Files:   files,
+	}, nil
+}
 
 type manifest struct {
 	Name    string `xml:"name,attr"`
@@ -24,6 +62,9 @@ type manifest struct {
 	Icon    string `xml:"icon,attr"`
 	Min     string `xml:"min,attr"`
 	Max     string `xml:"max,attr"`
+	Files   []struct {
+		Name string `xml:"Name,attr"`
+	} `xml:"FILE"`
 }
 
 func openRegular(path string) (*os.File, os.FileInfo, error) {

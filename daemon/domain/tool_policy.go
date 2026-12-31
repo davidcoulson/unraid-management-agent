@@ -262,6 +262,8 @@ func CategorizeMCPTool(name string) string {
 		return "cpu"
 	case strings.HasPrefix(name, "tuning_") || strings.Contains(name, "sysctl") || strings.Contains(name, "inotify") || strings.Contains(name, "dirty_"):
 		return "tuning"
+	case strings.Contains(name, "notification") || strings.Contains(name, "notify") || name == "get_warnings_and_alerts":
+		return "notification"
 	case strings.HasPrefix(name, "alert_") || strings.Contains(name, "alert"):
 		return "alerting"
 	case strings.HasPrefix(name, "watchdog_") || strings.Contains(name, "probe") || strings.Contains(name, "health_check"):
@@ -272,19 +274,17 @@ func CategorizeMCPTool(name string) string {
 		return "zfs"
 	case strings.HasPrefix(name, "network_") || strings.Contains(name, "interface"):
 		return "network"
-	case strings.HasPrefix(name, "ups_") || strings.HasPrefix(name, "nut_"):
+	case strings.HasPrefix(name, "ups_") || strings.HasSuffix(name, "_ups") || strings.Contains(name, "_ups_") || strings.Contains(name, "apcupsd") || strings.HasPrefix(name, "nut_") || strings.Contains(name, "_nut_"):
 		return "ups"
 	case strings.HasPrefix(name, "gpu_"):
 		return "gpu"
-	case strings.HasPrefix(name, "notification_") || strings.Contains(name, "notify"):
-		return "notification"
 	case strings.HasPrefix(name, "remote_share_") || strings.Contains(name, "unassigned"):
 		return "unassigned"
 	case strings.HasPrefix(name, "share_") || strings.Contains(name, "share"):
 		return "shares"
 	case strings.HasPrefix(name, "mover_") || strings.Contains(name, "mover"):
 		return "mover"
-	case strings.HasPrefix(name, "plugin_"):
+	case strings.HasPrefix(name, "plugin_") || strings.Contains(name, "plugin"):
 		return "plugin"
 	case strings.HasPrefix(name, "log_") || strings.Contains(name, "syslog"):
 		return "logs"

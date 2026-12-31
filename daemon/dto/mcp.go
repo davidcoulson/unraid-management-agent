@@ -4,6 +4,11 @@ package dto
 // MCPEmptyArgs represents tool arguments for tools that require no parameters.
 type MCPEmptyArgs struct{}
 
+// MCPPCIArgs represents arguments for host PCI device inventory queries.
+type MCPPCIArgs struct {
+	VFIOOnly bool `json:"vfio_only,omitempty" jsonschema:"When true, return only VFIO-bound or VFIO-configured PCI devices"`
+}
+
 // MCPDiskArgs represents arguments for disk-related tools.
 type MCPDiskArgs struct {
 	DiskID       string `json:"disk_id,omitempty" jsonschema:"The disk identifier (e.g. disk1, cache, parity)"`
@@ -55,6 +60,12 @@ type MCPContainerNetworkAttachArgs struct {
 type MCPSetAutostartArgs struct {
 	ContainerID string `json:"container_id" jsonschema:"The Docker container ID or name"`
 	Enabled     bool   `json:"enabled" jsonschema:"Set to true to enable autostart, false to disable"`
+	WaitSeconds *int   `json:"wait_seconds,omitempty" jsonschema:"Optional post-start wait delay in seconds (0-3600). When omitted and enabled=true, preserves any existing wait delay; passing 0 explicitly clears the wait delay."`
+}
+
+// MCPSetDockerAutostartOrderArgs represents arguments for the set_docker_autostart_order tool.
+type MCPSetDockerAutostartOrderArgs struct {
+	Containers []DockerAutostartEntry `json:"containers" jsonschema:"required,Ordered list of container autostart entries ({id, auto_start, wait_seconds})"`
 }
 
 // MCPVMArgs represents arguments for VM-related tools.
@@ -173,6 +184,13 @@ type MCPContainerUpdateArgs struct {
 	ContainerID string `json:"container_id,omitempty" jsonschema:"The Docker container ID or name (omit to check/update all containers)"`
 	Force       bool   `json:"force,omitempty" jsonschema:"Force update even if no update is detected"`
 	Confirm     bool   `json:"confirm" jsonschema:"Must be set to true to confirm the update operation"`
+}
+
+// MCPContainersBatchUpdateArgs represents arguments for selective multi-container update operations.
+type MCPContainersBatchUpdateArgs struct {
+	Containers []string `json:"containers" jsonschema:"Ordered list of 1-100 Docker container IDs or names to update"`
+	Force      bool     `json:"force,omitempty" jsonschema:"Recreate each requested container even if its image did not change"`
+	Confirm    bool     `json:"confirm,omitempty" jsonschema:"Must be set to true to confirm the selective batch update operation"`
 }
 
 // MCPContainerSingleUpdateArgs represents arguments for updating a single Docker container.

@@ -39,6 +39,7 @@ func TestReadOnlyModeBlocksWriteTools(t *testing.T) {
 		// registerControlTools
 		{"container_action", map[string]any{"container_id": "abc", "action": "stop"}},
 		{"set_container_autostart", map[string]any{"container_id": "abc", "enabled": true}},
+		{"set_docker_autostart_order", map[string]any{"containers": []map[string]any{{"id": "abc", "auto_start": true}}}},
 		{"vm_action", map[string]any{"vm_name": "vm1", "action": "stop"}},
 		{"array_action", map[string]any{"action": "stop", "confirm": true}},
 		{"system_reboot", map[string]any{"confirm": true}},
@@ -48,6 +49,7 @@ func TestReadOnlyModeBlocksWriteTools(t *testing.T) {
 		{"execute_user_script", map[string]any{"script_name": "test", "confirm": true}},
 		// registerNewControlTools
 		{"update_container", map[string]any{"container_id": "abc", "confirm": true}},
+		{"update_containers", map[string]any{"containers": []string{"abc"}, "confirm": true}},
 		{"create_vm_snapshot", map[string]any{"vm_name": "vm1", "snapshot_name": "snap1"}},
 		{"delete_vm_snapshot", map[string]any{"vm_name": "vm1", "snapshot_name": "snap1", "confirm": true}},
 		{"clear_disk_stats", map[string]any{}},
@@ -72,6 +74,15 @@ func TestReadOnlyModeBlocksWriteTools(t *testing.T) {
 		{"set_turbo_boost", map[string]any{"enabled": true, "confirm": true}},
 		// registerAgentTools
 		{"agent_start_session", map[string]any{"goal": "check status"}},
+		// registerNotificationTools
+		{"create_notification", map[string]any{"title": "Test", "importance": "info"}},
+		{"archive_notifications", map[string]any{"all": true, "confirm": true}},
+		{"unarchive_notifications", map[string]any{"all": true, "confirm": true}},
+		{"delete_archived_notifications", map[string]any{"confirm": true}},
+		// registerUPSConfigTools
+		{"update_ups_config", map[string]any{"battery_level": 20, "confirm": true}},
+		// registerFlashBackupTools
+		{"backup_flash_drive", map[string]any{"destination_dir": "/mnt/user/backups/flash", "confirm": true}},
 	}
 
 	for _, tc := range writeCalls {

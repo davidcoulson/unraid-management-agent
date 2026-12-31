@@ -42,8 +42,14 @@ type contractCase struct {
 
 type contractCapture struct {
 	contractCase
-	configure func(*Server)
-	publish   func(*domain.EventBus)
+	body           string
+	bodyFn         func(*testing.T, *Server) string
+	bearerFn       func(*testing.T, *Server) string
+	noLegacyToken  bool
+	configure      func(*Server)
+	configureWithT func(*testing.T, *Server)
+	normalizeFn    func(*testing.T, []byte) []byte
+	publish        func(*domain.EventBus)
 }
 
 func TestProducerContractFixtures(t *testing.T) {
@@ -74,9 +80,12 @@ func TestProducerContractFixtures(t *testing.T) {
 			if _, exists := files[c.Fixture]; exists {
 				t.Fatalf("duplicate fixture ID %q", c.ID)
 			}
-			s := newContractServer(t)
+			s := newContractServerWithLegacyToken(t, !c.noLegacyToken)
 			if c.configure != nil {
 				c.configure(s)
+			}
+			if c.configureWithT != nil {
+				c.configureWithT(t, s)
 			}
 			var raw []byte
 			if c.publish != nil {
@@ -106,10 +115,18 @@ func TestProducerContractFixtures(t *testing.T) {
 }
 
 func newContractServer(t *testing.T) *Server {
+	return newContractServerWithLegacyToken(t, true)
+}
+
+func newContractServerWithLegacyToken(t *testing.T, withLegacyToken bool) *Server {
 	t.Helper()
+	apiToken := ""
+	if withLegacyToken {
+		apiToken = contractBearer
+	}
 	s := NewServer(&domain.Context{
 		Hub:    domain.NewEventBus(32),
-		Config: domain.Config{APIToken: contractBearer, MetricsDisabled: true},
+		Config: domain.Config{APIToken: apiToken, MetricsDisabled: true},
 	})
 	t.Cleanup(s.Stop)
 	return s
@@ -118,14 +135,35 @@ func newContractServer(t *testing.T) *Server {
 func captureContractResponse(t *testing.T, s *Server, c contractCapture) []byte {
 	t.Helper()
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(c.Method, c.Path, nil)
-	req.Header.Set("Authorization", "Bearer "+contractBearer)
+	var bodyReader *strings.Reader
+	var req *http.Request
+	body := c.body
+	if c.bodyFn != nil {
+		body = c.bodyFn(t, s)
+	}
+	if body != "" {
+		bodyReader = strings.NewReader(body)
+		req = httptest.NewRequest(c.Method, c.Path, bodyReader)
+		req.Header.Set("Content-Type", "application/json")
+	} else {
+		req = httptest.NewRequest(c.Method, c.Path, nil)
+	}
+	bearer := contractBearer
+	if c.bearerFn != nil {
+		bearer = c.bearerFn(t, s)
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
 	start := time.Now()
 	s.GetRouter().ServeHTTP(w, req)
 	if w.Code != c.Status {
-		t.Fatalf("%s: HTTP status %d, want %d", c.Path, w.Code, c.Status)
+		t.Fatalf("%s %s: HTTP status %d, want %d (body: %s)", c.Method, c.Path, w.Code, c.Status, w.Body.String())
 	}
 	raw := w.Body.Bytes()
+	if c.normalizeFn != nil {
+		return c.normalizeFn(t, raw)
+	}
 	if len(c.NormalizedFields) != 0 {
 		return normalizeContractTimestamp(t, raw, start, time.Now())
 	}

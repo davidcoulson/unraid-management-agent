@@ -594,22 +594,23 @@ func (s *Server) handleDockerRemove(w http.ResponseWriter, r *http.Request) {
 // handleDockerAutostart godoc
 //
 //	@Summary		Set container autostart
-//	@Description	Enable or disable autostart for a Docker container. Uses the Unraid autostart file (/var/lib/docker/unraid-autostart). The change persists across reboots.
+//	@Description	Enable or disable autostart for a Docker container with an optional post-start wait delay (0..3600s). Uses the Unraid autostart file (/var/lib/docker/unraid-autostart). When enabled=true and wait_seconds is omitted, preserves any existing wait delay; passing wait_seconds=0 clears it.
 //	@Tags			Docker
 //	@Accept			json
 //	@Produce		json
-//	@Param			id		path		string								true	"Container ID or name"
-//	@Param			request	body		dto.ContainerAutostartRequest		true	"Enabled flag"
-//	@Success		200		{object}	dto.Response						"Autostart updated"
-//	@Failure		400		{object}	dto.Response						"Invalid container ID or request body"
-//	@Failure		500		{object}	dto.Response						"Failed to update autostart"
+//	@Param			id		path		string							true	"Container ID or name"
+//	@Param			request	body		dto.ContainerAutostartRequest	true	"Enabled flag and optional wait_seconds (0..3600)"
+//	@Success		200		{object}	dto.Response					"Autostart updated"
+//	@Failure		400		{object}	dto.Response					"Invalid container reference, request body, or wait_seconds out of range"
+//	@Failure		404		{object}	dto.Response					"Container not found"
+//	@Failure		500		{object}	dto.Response					"Failed to update autostart"
 //	@Router			/docker/{id}/autostart [post]
 func (s *Server) handleDockerAutostart(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	containerID := vars["id"]
 
-	if err := lib.ValidateContainerID(containerID); err != nil {
-		logger.Warning("Invalid container ID for autostart operation: %s - %v", containerID, err)
+	if err := lib.ValidateContainerRef(containerID); err != nil {
+		logger.Warning("Invalid container reference for autostart operation: %s - %v", containerID, err)
 		respondJSON(w, http.StatusBadRequest, dto.Response{
 			Success:   false,
 			Message:   err.Error(),
@@ -619,29 +620,37 @@ func (s *Server) handleDockerAutostart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req dto.ContainerAutostartRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondJSON(w, http.StatusBadRequest, dto.Response{
+	if !decodeStrictJSON(w, r, &req) {
+		return
+	}
+
+	if err := controllers.ValidateAutostartWaitSeconds(req.WaitSeconds); err != nil {
+		respondJSON(w, controllers.HTTPStatusCode(err), dto.Response{
 			Success:   false,
-			Message:   fmt.Sprintf("Invalid request body: %v", err),
+			Message:   controllers.PublicUpdateErrorMessage(err, err.Error()),
 			Timestamp: time.Now(),
 		})
 		return
 	}
 
-	logger.Info("Setting autostart=%v for container %s", req.Enabled, containerID)
+	logger.Info("Setting autostart=%v (wait_set=%v) for container %s", req.Enabled, req.WaitSeconds != nil, containerID)
 
 	controller := controllers.NewDockerController()
 	defer controller.Close() //nolint:errcheck
 
-	if err := controller.SetAutostart(containerID, req.Enabled); err != nil {
-		logger.Error("Failed to set autostart for container %s: %v", containerID, err)
-		respondJSON(w, http.StatusInternalServerError, dto.Response{
+	if err := controller.SetAutostartWithWait(r.Context(), containerID, req.Enabled, req.WaitSeconds); err != nil {
+		status := controllers.HTTPStatusCode(err)
+		msg := controllers.PublicUpdateErrorMessage(err, "Failed to update autostart")
+		logger.Error("Failed to set autostart for container %s (status=%d): %v", containerID, status, err)
+		respondJSON(w, status, dto.Response{
 			Success:   false,
-			Message:   "Failed to update autostart",
+			Message:   msg,
 			Timestamp: time.Now(),
 		})
 		return
 	}
+
+	s.TriggerDockerRefresh()
 
 	action := "disabled"
 	if req.Enabled {
@@ -1312,8 +1321,7 @@ func (s *Server) handleShareConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	configCollector := collectors.NewConfigCollector()
-	config, err := configCollector.GetShareConfig(shareName)
+	config, err := s.getConfigCollector().GetShareConfig(shareName)
 
 	if err != nil {
 		logger.Error("API: Failed to get share config: %v", err)
@@ -1343,8 +1351,7 @@ func (s *Server) handleNetworkConfig(w http.ResponseWriter, r *http.Request) {
 	interfaceName := vars["interface"]
 	logger.Debug("API: Getting network config for %s", interfaceName)
 
-	configCollector := collectors.NewConfigCollector()
-	config, err := configCollector.GetNetworkConfig(interfaceName)
+	config, err := s.getConfigCollector().GetNetworkConfig(interfaceName)
 
 	if err != nil {
 		logger.Error("API: Failed to get network config: %v", err)
@@ -1371,8 +1378,7 @@ func (s *Server) handleNetworkConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSystemSettings(w http.ResponseWriter, _ *http.Request) {
 	logger.Debug("API: Getting system settings")
 
-	configCollector := collectors.NewConfigCollector()
-	settings, err := configCollector.GetSystemSettings()
+	settings, err := s.getConfigCollector().GetSystemSettings()
 
 	if err != nil {
 		logger.Error("API: Failed to get system settings: %v", err)
@@ -1399,8 +1405,7 @@ func (s *Server) handleSystemSettings(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleDockerSettings(w http.ResponseWriter, _ *http.Request) {
 	logger.Debug("API: Getting Docker settings")
 
-	configCollector := collectors.NewConfigCollector()
-	settings, err := configCollector.GetDockerSettings()
+	settings, err := s.getConfigCollector().GetDockerSettings()
 
 	if err != nil {
 		logger.Error("API: Failed to get Docker settings: %v", err)
@@ -1427,8 +1432,7 @@ func (s *Server) handleDockerSettings(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleVMSettings(w http.ResponseWriter, _ *http.Request) {
 	logger.Debug("API: Getting VM settings")
 
-	configCollector := collectors.NewConfigCollector()
-	settings, err := configCollector.GetVMSettings()
+	settings, err := s.getConfigCollector().GetVMSettings()
 
 	if err != nil {
 		logger.Error("API: Failed to get VM settings: %v", err)
@@ -1455,8 +1459,7 @@ func (s *Server) handleVMSettings(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleDiskSettings(w http.ResponseWriter, _ *http.Request) {
 	logger.Debug("API: Getting disk settings")
 
-	configCollector := collectors.NewConfigCollector()
-	settings, err := configCollector.GetDiskSettings()
+	settings, err := s.getConfigCollector().GetDiskSettings()
 
 	if err != nil {
 		logger.Error("API: Failed to get disk settings: %v", err)
@@ -1469,6 +1472,31 @@ func (s *Server) handleDiskSettings(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	respondJSON(w, http.StatusOK, settings)
+}
+
+const maxBootConfigRequestBodyBytes = 1 << 20 // 1 MiB
+
+// decodeStrictUTF8JSON reads a bounded JSON request body and rejects raw
+// invalid UTF-8 bytes before encoding/json can silently replace them with
+// U+FFFD.
+func decodeStrictUTF8JSON(body io.Reader, dst any) error {
+	if body == nil {
+		return errors.New("empty request body")
+	}
+	raw, err := io.ReadAll(io.LimitReader(body, maxBootConfigRequestBodyBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) == 0 {
+		return io.EOF
+	}
+	if len(raw) > maxBootConfigRequestBodyBytes {
+		return fmt.Errorf("request body exceeds maximum size of %d bytes", maxBootConfigRequestBodyBytes)
+	}
+	if !utf8.Valid(raw) {
+		return errors.New("request body contains invalid UTF-8")
+	}
+	return json.Unmarshal(raw, dst)
 }
 
 // handleUpdateShareConfig godoc
@@ -1487,7 +1515,6 @@ func (s *Server) handleDiskSettings(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleUpdateShareConfig(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	shareName := vars["name"]
-	logger.Info("API: Updating share config for %s", shareName)
 
 	// Validate share name to prevent path traversal attacks
 	if err := lib.ValidateShareName(shareName); err != nil {
@@ -1500,8 +1527,10 @@ func (s *Server) handleUpdateShareConfig(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	logger.Info("API: Updating share config for %s", shareName)
+
 	var config dto.ShareConfig
-	if err := json.NewDecoder(r.Body).Decode(&config); err != nil {
+	if err := decodeStrictUTF8JSON(r.Body, &config); err != nil {
 		respondJSON(w, http.StatusBadRequest, dto.Response{
 			Success:   false,
 			Message:   fmt.Sprintf("Invalid request body: %v", err),
@@ -1513,8 +1542,16 @@ func (s *Server) handleUpdateShareConfig(w http.ResponseWriter, r *http.Request)
 	// Ensure name matches URL parameter
 	config.Name = shareName
 
-	configCollector := collectors.NewConfigCollector()
-	if err := configCollector.UpdateShareConfig(&config); err != nil {
+	if err := s.getConfigCollector().UpdateShareConfig(&config); err != nil {
+		if errors.Is(err, collectors.ErrInvalidBootConfigValue) {
+			logger.Warning("API: Invalid share config value: %v", err)
+			respondJSON(w, http.StatusBadRequest, dto.Response{
+				Success:   false,
+				Message:   fmt.Sprintf("Invalid share config: %v", err),
+				Timestamp: time.Now(),
+			})
+			return
+		}
 		logger.Error("API: Failed to update share config: %v", err)
 		respondJSON(w, http.StatusInternalServerError, dto.Response{
 			Success:   false,
@@ -1547,7 +1584,7 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 	logger.Info("API: Updating system settings")
 
 	var settings dto.SystemSettings
-	if err := json.NewDecoder(r.Body).Decode(&settings); err != nil {
+	if err := decodeStrictUTF8JSON(r.Body, &settings); err != nil {
 		respondJSON(w, http.StatusBadRequest, dto.Response{
 			Success:   false,
 			Message:   fmt.Sprintf("Invalid request body: %v", err),
@@ -1556,8 +1593,16 @@ func (s *Server) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	configCollector := collectors.NewConfigCollector()
-	if err := configCollector.UpdateSystemSettings(&settings); err != nil {
+	if err := s.getConfigCollector().UpdateSystemSettings(&settings); err != nil {
+		if errors.Is(err, collectors.ErrInvalidBootConfigValue) {
+			logger.Warning("API: Invalid system settings value: %v", err)
+			respondJSON(w, http.StatusBadRequest, dto.Response{
+				Success:   false,
+				Message:   fmt.Sprintf("Invalid system settings: %v", err),
+				Timestamp: time.Now(),
+			})
+			return
+		}
 		logger.Error("API: Failed to update system settings: %v", err)
 		respondJSON(w, http.StatusInternalServerError, dto.Response{
 			Success:   false,
@@ -1993,297 +2038,6 @@ func respondWithError(w http.ResponseWriter, status int, message string) {
 		Message:   message,
 		Timestamp: time.Now(),
 	})
-}
-
-// handleNotifications godoc
-//
-//	@Summary		Get all notifications
-//	@Description	Read all notifications with overview counts, optionally filtered by importance
-//	@Tags			Notifications
-//	@Produce		json
-//	@Param			importance	query		string	false	"Filter by importance level (alert, warning, normal)"
-//	@Success		200			{object}	dto.NotificationList	"Notifications with overview"
-//	@Router			/notifications [get]
-func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
-	notificationList := s.GetNotificationsCache()
-
-	if notificationList == nil {
-		notificationList = &dto.NotificationList{
-			Overview: dto.NotificationOverview{
-				Unread:  dto.NotificationCounts{},
-				Archive: dto.NotificationCounts{},
-			},
-			Notifications: []dto.Notification{},
-			Timestamp:     time.Now(),
-		}
-	}
-
-	// Filter by importance if specified
-	importance := r.URL.Query().Get("importance")
-	if importance != "" {
-		filtered := []dto.Notification{}
-		for _, n := range notificationList.Notifications {
-			if n.Importance == importance {
-				filtered = append(filtered, n)
-			}
-		}
-		notificationList.Notifications = filtered
-	}
-
-	respondJSON(w, http.StatusOK, notificationList)
-}
-
-// handleNotificationsUnread godoc
-//
-//	@Summary		Get unread notifications
-//	@Description	Read only unread notifications
-//	@Tags			Notifications
-//	@Produce		json
-//	@Success		200	{object}	map[string]interface{}	"Unread notifications with count"
-//	@Router			/notifications/unread [get]
-func (s *Server) handleNotificationsUnread(w http.ResponseWriter, _ *http.Request) {
-	notificationList := s.GetNotificationsCache()
-
-	if notificationList == nil {
-		respondJSON(w, http.StatusOK, map[string]any{
-			"notifications": []dto.Notification{},
-			"count":         0,
-		})
-		return
-	}
-
-	unread := []dto.Notification{}
-	for _, n := range notificationList.Notifications {
-		if n.Type == "unread" {
-			unread = append(unread, n)
-		}
-	}
-
-	respondJSON(w, http.StatusOK, map[string]any{
-		"notifications": unread,
-		"count":         len(unread),
-	})
-}
-
-// handleNotificationsArchive godoc
-//
-//	@Summary		Get archived notifications
-//	@Description	Read only archived notifications
-//	@Tags			Notifications
-//	@Produce		json
-//	@Success		200	{object}	map[string]interface{}	"Archived notifications with count"
-//	@Router			/notifications/archive [get]
-func (s *Server) handleNotificationsArchive(w http.ResponseWriter, _ *http.Request) {
-	notificationList := s.GetNotificationsCache()
-
-	if notificationList == nil {
-		respondJSON(w, http.StatusOK, map[string]any{
-			"notifications": []dto.Notification{},
-			"count":         0,
-		})
-		return
-	}
-
-	archived := []dto.Notification{}
-	for _, n := range notificationList.Notifications {
-		if n.Type == "archive" {
-			archived = append(archived, n)
-		}
-	}
-
-	respondJSON(w, http.StatusOK, map[string]any{
-		"notifications": archived,
-		"count":         len(archived),
-	})
-}
-
-// handleNotificationsOverview godoc
-//
-//	@Summary		Get notification counts
-//	@Description	Read only the notification overview counts
-//	@Tags			Notifications
-//	@Produce		json
-//	@Success		200	{object}	dto.NotificationOverview	"Notification counts by category"
-//	@Router			/notifications/overview [get]
-func (s *Server) handleNotificationsOverview(w http.ResponseWriter, _ *http.Request) {
-	notificationList := s.GetNotificationsCache()
-
-	if notificationList == nil {
-		respondJSON(w, http.StatusOK, dto.NotificationOverview{
-			Unread:  dto.NotificationCounts{},
-			Archive: dto.NotificationCounts{},
-		})
-		return
-	}
-
-	respondJSON(w, http.StatusOK, notificationList.Overview)
-}
-
-// handleNotificationByID godoc
-//
-//	@Summary		Get notification by ID
-//	@Description	Read a specific notification by its ID
-//	@Tags			Notifications
-//	@Produce		json
-//	@Param			id	path		string	true	"Notification ID"
-//	@Success		200	{object}	dto.Notification	"Notification details"
-//	@Failure		404	{object}	map[string]string	"Notification not found"
-//	@Router			/notifications/{id} [get]
-func (s *Server) handleNotificationByID(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id := vars["id"]
-
-	notificationList := s.GetNotificationsCache()
-
-	if notificationList == nil {
-		respondWithError(w, http.StatusNotFound, "Notification not found")
-		return
-	}
-
-	for _, n := range notificationList.Notifications {
-		if n.ID == id {
-			respondJSON(w, http.StatusOK, n)
-			return
-		}
-	}
-
-	respondWithError(w, http.StatusNotFound, "Notification not found")
-}
-
-// handleCreateNotification godoc
-//
-//	@Summary		Create notification
-//	@Description	Create a new system notification
-//	@Tags			Notifications
-//	@Accept			json
-//	@Produce		json
-//	@Param			notification	body		object{title=string,subject=string,description=string,importance=string,link=string}	true	"Notification data"
-//	@Success		201				{object}	map[string]string	"Notification created"
-//	@Failure		400				{object}	map[string]string	"Invalid request"
-//	@Failure		500				{object}	map[string]string	"Failed to create notification"
-//	@Router			/notifications [post]
-func (s *Server) handleCreateNotification(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Title       string `json:"title"`
-		Subject     string `json:"subject"`
-		Description string `json:"description"`
-		Importance  string `json:"importance"`
-		Link        string `json:"link"`
-	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		respondWithError(w, http.StatusBadRequest, "Invalid request body")
-		return
-	}
-
-	if req.Title == "" {
-		respondWithError(w, http.StatusBadRequest, "Title is required")
-		return
-	}
-
-	if req.Importance == "" {
-		req.Importance = "info"
-	}
-
-	if err := controllers.CreateNotification(req.Title, req.Subject, req.Description, req.Importance, req.Link); err != nil {
-		logger.Error("API: Failed to create notification: %v", err)
-		respondWithError(w, http.StatusInternalServerError, "Failed to create notification")
-		return
-	}
-
-	respondJSON(w, http.StatusCreated, map[string]string{"message": "Notification created successfully"})
-}
-
-// handleArchiveNotification godoc
-//
-//	@Summary		Archive notification
-//	@Description	Archive a specific notification by ID
-//	@Tags			Notifications
-//	@Produce		json
-//	@Param			id	path		string	true	"Notification ID"
-//	@Success		200	{object}	map[string]string	"Notification archived"
-//	@Failure		500	{object}	map[string]string	"Failed to archive"
-//	@Router			/notifications/{id}/archive [post]
-func (s *Server) handleArchiveNotification(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id := vars["id"]
-
-	if err := controllers.ArchiveNotification(id); err != nil {
-		logger.Error("API: Failed to archive notification %s: %v", id, err)
-		respondWithError(w, http.StatusInternalServerError, "Failed to archive notification")
-		return
-	}
-
-	respondJSON(w, http.StatusOK, map[string]string{"message": "Notification archived successfully"})
-}
-
-// handleUnarchiveNotification godoc
-//
-//	@Summary		Unarchive notification
-//	@Description	Unarchive a specific notification by ID
-//	@Tags			Notifications
-//	@Produce		json
-//	@Param			id	path		string	true	"Notification ID"
-//	@Success		200	{object}	map[string]string	"Notification unarchived"
-//	@Failure		500	{object}	map[string]string	"Failed to unarchive"
-//	@Router			/notifications/{id}/unarchive [post]
-func (s *Server) handleUnarchiveNotification(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id := vars["id"]
-
-	if err := controllers.UnarchiveNotification(id); err != nil {
-		logger.Error("API: Failed to unarchive notification %s: %v", id, err)
-		respondWithError(w, http.StatusInternalServerError, "Failed to unarchive notification")
-		return
-	}
-
-	respondJSON(w, http.StatusOK, map[string]string{"message": "Notification unarchived successfully"})
-}
-
-// handleDeleteNotification godoc
-//
-//	@Summary		Delete notification
-//	@Description	Delete a specific notification by ID
-//	@Tags			Notifications
-//	@Produce		json
-//	@Param			id			path		string	true	"Notification ID"
-//	@Param			archived	query		boolean	false	"Whether notification is archived"
-//	@Success		200			{object}	map[string]string	"Notification deleted"
-//	@Failure		500			{object}	map[string]string	"Failed to delete"
-//	@Router			/notifications/{id} [delete]
-func (s *Server) handleDeleteNotification(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	id := vars["id"]
-
-	// Check if notification is in archive
-	isArchived := r.URL.Query().Get("archived") == "true"
-
-	if err := controllers.DeleteNotification(id, isArchived); err != nil {
-		logger.Error("API: Failed to delete notification %s: %v", id, err)
-		respondWithError(w, http.StatusInternalServerError, "Failed to delete notification")
-		return
-	}
-
-	respondJSON(w, http.StatusOK, map[string]string{"message": "Notification deleted successfully"})
-}
-
-// handleArchiveAllNotifications godoc
-//
-//	@Summary		Archive all notifications
-//	@Description	Archive all unread notifications
-//	@Tags			Notifications
-//	@Produce		json
-//	@Success		200	{object}	map[string]string	"All notifications archived"
-//	@Failure		500	{object}	map[string]string	"Failed to archive"
-//	@Router			/notifications/archive/all [post]
-func (s *Server) handleArchiveAllNotifications(w http.ResponseWriter, _ *http.Request) {
-	if err := controllers.ArchiveAllNotifications(); err != nil {
-		logger.Error("API: Failed to archive all notifications: %v", err)
-		respondWithError(w, http.StatusInternalServerError, "Failed to archive all notifications")
-		return
-	}
-
-	respondJSON(w, http.StatusOK, map[string]string{"message": "All notifications archived successfully"})
 }
 
 // handleUnassignedDevices godoc
@@ -3154,6 +2908,7 @@ func (s *Server) handleMQTTTest(w http.ResponseWriter, _ *http.Request) {
 //	@Param			message	body		dto.MQTTPublishRequest	true	"Message to publish"
 //	@Success		200		{object}	dto.Response			"Message published"
 //	@Failure		400		{object}	dto.Response			"Invalid request"
+//	@Failure		403		{object}	dto.Response			"Command topics require the admin role"
 //	@Failure		500		{object}	dto.Response			"Failed to publish"
 //	@Router			/mqtt/publish [post]
 func (s *Server) handleMQTTPublish(w http.ResponseWriter, r *http.Request) {
@@ -3187,7 +2942,19 @@ func (s *Server) handleMQTTPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := s.mqttClient.PublishCustom(req.Topic, req.Payload, req.Retained)
+	if req.QoS != nil && (*req.QoS < 0 || *req.QoS > 2) {
+		respondWithError(w, http.StatusBadRequest, "qos must be 0, 1, or 2")
+		return
+	}
+
+	// The agent executes cmd/* itself, without knowing who published it, so a
+	// scoped token could otherwise act outside its domains.
+	if p := AuthPrincipalFromContext(r.Context()); strings.HasPrefix(req.Topic, "cmd/") && p.IsAuthenticated() && !p.IsAdmin() {
+		respondWithError(w, http.StatusForbidden, "Publishing to command topics requires the admin role")
+		return
+	}
+
+	err := s.mqttClient.PublishCustom(req.Topic, req.Payload, req.QoS, req.Retained)
 	if err != nil {
 		logger.Error("API: Failed to publish MQTT message: %v", err)
 		respondJSON(w, http.StatusInternalServerError, dto.Response{
@@ -4312,6 +4079,9 @@ func (s *Server) handleCreateAlertRule(w http.ResponseWriter, r *http.Request) {
 		respondWithError(w, http.StatusBadRequest, "Severity must be 'info', 'warning', or 'critical'")
 		return
 	}
+	if !checkAlertChannelsRBAC(w, r, rule.Channels) {
+		return
+	}
 
 	if err := s.alertStore.CreateRule(rule); err != nil {
 		logger.Error("API: Failed to create alert rule: %v", err)
@@ -4370,6 +4140,14 @@ func (s *Server) handleUpdateAlertRule(w http.ResponseWriter, r *http.Request) {
 	if rule.Severity != "" && rule.Severity != "info" && rule.Severity != "warning" && rule.Severity != "critical" {
 		respondWithError(w, http.StatusBadRequest, "Severity must be 'info', 'warning', or 'critical'")
 		return
+	}
+	if !checkAlertChannelsRBAC(w, r, rule.Channels) {
+		return
+	}
+	if existing, err := s.alertStore.GetRule(id); err == nil {
+		if !checkAlertChannelsRBAC(w, r, existing.Channels) {
+			return
+		}
 	}
 
 	if err := s.alertStore.UpdateRule(rule); err != nil {
@@ -4523,6 +4301,10 @@ func (s *Server) handleEnableAlertTemplate(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	if !checkAlertChannelsRBAC(w, r, body.Channels) {
+		return
+	}
+
 	rule, ok := alerting.RuleFromTemplate(id, body.Channels)
 	if !ok {
 		respondJSON(w, http.StatusNotFound, dto.Response{
@@ -4532,9 +4314,15 @@ func (s *Server) handleEnableAlertTemplate(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
+	if !checkAlertChannelsRBAC(w, r, rule.Channels) {
+		return
+	}
 
 	// Idempotent upsert: update if rule already exists, otherwise create.
-	if _, err := s.alertStore.GetRule(rule.ID); err == nil {
+	if existing, err := s.alertStore.GetRule(rule.ID); err == nil {
+		if !checkAlertChannelsRBAC(w, r, existing.Channels) {
+			return
+		}
 		if err := s.alertStore.UpdateRule(rule); err != nil {
 			logger.Error("API: Failed to update alert rule from template %s: %v", id, err)
 			respondWithError(w, http.StatusInternalServerError, "Failed to update alert rule")
@@ -4664,6 +4452,9 @@ func (s *Server) handleCreateHealthCheck(w http.ResponseWriter, r *http.Request)
 		respondWithError(w, http.StatusBadRequest, "target is required")
 		return
 	}
+	if !checkWatchdogOnFailRBAC(w, r, check.OnFail) {
+		return
+	}
 
 	if err := s.watchdogStore.CreateCheck(check); err != nil {
 		respondWithError(w, http.StatusBadRequest, err.Error())
@@ -4700,6 +4491,14 @@ func (s *Server) handleUpdateHealthCheck(w http.ResponseWriter, r *http.Request)
 	}
 
 	check.ID = id // URL ID takes precedence
+	if !checkWatchdogOnFailRBAC(w, r, check.OnFail) {
+		return
+	}
+	if existing, err := s.watchdogStore.GetCheck(id); err == nil {
+		if !checkWatchdogOnFailRBAC(w, r, existing.OnFail) {
+			return
+		}
+	}
 
 	if err := s.watchdogStore.UpdateCheck(check); err != nil {
 		respondWithError(w, http.StatusNotFound, err.Error())
@@ -4796,6 +4595,16 @@ func (s *Server) handleRunHealthCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := mux.Vars(r)["id"]
+
+	var savedCheck *dto.HealthCheck
+	if s.watchdogStore != nil {
+		savedCheck, _ = s.watchdogStore.GetCheck(id)
+	} else {
+		savedCheck, _ = s.watchdogRunner.GetCheck(id)
+	}
+	if savedCheck != nil && !checkWatchdogOnFailRBAC(w, r, savedCheck.OnFail) {
+		return
+	}
 
 	status, err := s.watchdogRunner.RunSingleCheck(r.Context(), id)
 	if err != nil {

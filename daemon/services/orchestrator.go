@@ -34,6 +34,7 @@ import (
 type Orchestrator struct {
 	ctx              *domain.Context
 	collectorManager *CollectorManager
+	tokenStore       *domain.TokenStore
 	mqttClient       *mqtt.Client
 	discoveryService *discovery.Service
 	fanController    *controllers.FanController
@@ -92,6 +93,16 @@ func (o *Orchestrator) Run() error {
 	<-apiServer.Ready()
 	logger.Success("API server subscriptions ready")
 
+	// Load managed scoped API token store before discovery/MCP initialization
+	// so mDNS auth advertisement and network write-lock reflect active tokens.
+	tokenStore := domain.NewTokenStore("")
+	if err := tokenStore.Load(); err != nil {
+		apiServer.Stop()
+		return fmt.Errorf("failed to load auth tokens: %w", err)
+	}
+	o.tokenStore = tokenStore
+	apiServer.SetTokenStore(tokenStore)
+
 	// Initialize MQTT client if enabled
 	if o.ctx.MQTTConfig.Enabled {
 		o.initializeMQTT(ctx, &wg, apiServer)
@@ -101,6 +112,17 @@ func (o *Orchestrator) Run() error {
 	// (e.g. Home Assistant) can auto-discover it. Best-effort and optional.
 	if o.ctx.DiscoveryConfig.Enabled {
 		o.initializeDiscovery(ctx)
+		if o.discoveryService != nil && o.tokenStore != nil {
+			svc := o.discoveryService
+			wg.Go(func() {
+				defer func() {
+					if r := recover(); r != nil {
+						logger.LogPanicWithStack("Discovery auth watcher goroutine", r)
+					}
+				}()
+				o.watchDiscoveryAuth(ctx, svc)
+			})
+		}
 	}
 
 	// Initialize the MCP server for both Streamable HTTP transports
@@ -114,7 +136,7 @@ func (o *Orchestrator) Run() error {
 
 	mcpServer := mcp.NewServer(o.ctx, apiServer)
 	mcpServer.SetToolPolicyStore(toolPolicyStore)
-	mcpServer.SetNetworkWriteLock(o.ctx.WritesLocked())
+	mcpServer.SetNetworkWriteLockFunc(apiServer.WritesLocked)
 	if err := mcpServer.Initialize(); err != nil {
 		logger.Error("Failed to initialize MCP server: %v", err)
 	} else {
@@ -266,6 +288,9 @@ func (o *Orchestrator) Run() error {
 
 	// Wait for shutdown signal
 	<-ctx.Done()
+	// scripts/stop repeats SIGTERM every second. Swallow the repeats so they cannot
+	// kill the agent before it restores hardware state; a second SIGINT still does.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM)
 	stop() // unregister signal handler immediately
 
 	logger.Warning("Received shutdown signal, shutting down...")
@@ -416,6 +441,11 @@ func (o *Orchestrator) shutdown(apiServer *api.Server, wg *sync.WaitGroup) {
 	if wg != nil {
 		logger.Info("Waiting for all goroutines to complete...")
 		wg.Wait()
+	}
+
+	// Last, so a slow plugin remove cannot delay restoring hardware state.
+	if apiServer != nil {
+		apiServer.WaitPluginRemove()
 	}
 
 	logger.Success("Shutdown complete")
@@ -574,6 +604,7 @@ func (o *Orchestrator) RunMCPStdio() error {
 	apiServer.Stop()
 	o.shutdownCollectors()
 	wg.Wait()
+	apiServer.WaitPluginRemove()
 	logger.Info("MCP STDIO shutdown complete")
 
 	return err
@@ -589,13 +620,40 @@ func (o *Orchestrator) initializeDiscovery(ctx context.Context) {
 	}
 
 	svc := discovery.NewService(o.ctx.DiscoveryConfig, hostname, o.ctx.Port, o.ctx.Version, o.ctx.BindAddress, o.ctx.TLSEnabled())
-	svc.SetAuthEnabled(o.ctx.APIToken != "")
+	authEnabled := o.ctx.AuthEnabled(o.tokenStore != nil && o.tokenStore.RequiresAuth())
+	svc.SetAuthEnabled(authEnabled)
 	svc.SetMCPDisabled(o.ctx.MCPDisabled)
 	if err := svc.Start(ctx); err != nil {
 		logger.Warning("Discovery service disabled: %v", err)
 		return
 	}
 	o.discoveryService = svc
+}
+
+// watchDiscoveryAuth keeps mDNS mcp_auth=bearer|none synchronized with runtime
+// managed token creations and revocations.
+func (o *Orchestrator) watchDiscoveryAuth(ctx context.Context, svc *discovery.Service) {
+	if svc == nil || o.tokenStore == nil {
+		return
+	}
+
+	changed := make(chan struct{}, 1)
+	o.tokenStore.SetOnChange(func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	defer o.tokenStore.SetOnChange(nil)
+
+	for {
+		svc.SetAuthEnabled(o.ctx.AuthEnabled(o.tokenStore.RequiresAuth()))
+		select {
+		case <-ctx.Done():
+			return
+		case <-changed:
+		}
+	}
 }
 
 // initializeMQTT sets up the MQTT client and starts publishing events.

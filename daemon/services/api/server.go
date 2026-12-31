@@ -6,12 +6,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/gorilla/mux"
 	httpSwagger "github.com/swaggo/http-swagger/v2"
 	"golang.org/x/time/rate"
@@ -39,12 +41,18 @@ type CollectorManagerInterface interface {
 	GetAllStatus() dto.CollectorsStatusResponse
 }
 
+type collectorTriggerer interface {
+	TriggerCollector(name string) bool
+}
+
+const defaultDiskArrayRefreshStopTimeout = 2 * time.Second
+
 // MQTTClientInterface defines the methods required from MQTT client for API integration
 type MQTTClientInterface interface {
 	IsConnected() bool
 	GetStatus() *dto.MQTTStatus
 	TestConnection() error
-	PublishCustom(topic string, payload any, retain bool) error
+	PublishCustom(topic string, payload any, qos *int, retained *bool) error
 }
 
 // SystemControllerInterface defines the methods required for system power operations.
@@ -57,6 +65,7 @@ type SystemControllerInterface interface {
 // It maintains an in-memory cache of data from collectors and broadcasts updates to WebSocket clients.
 type Server struct {
 	ctx                   *domain.Context
+	configCollector       *collectors.ConfigCollector
 	networkAccess         *collectors.NetworkAccessDiscovery
 	networkServicesStatus func() (*dto.NetworkServicesStatus, error)
 	httpServer            *http.Server
@@ -75,17 +84,34 @@ type Server struct {
 	alertStore       *alerting.Store
 	watchdogRunner   *watchdog.Runner
 	// capabilityRefresher serves GET /capabilities?refresh=true; nil until set.
-	capabilityRefresher CapabilityRefresher
-	watchdogStore       *watchdog.Store
-	fanController       *controllers.FanController
-	cpuController       *controllers.CPUController
-	tuningController    *controllers.TuningController
-	agentSvc            *agent.Service
-	toolPolicyStore     *domain.ToolPolicyStore
+	capabilityRefresher       CapabilityRefresher
+	watchdogStore             *watchdog.Store
+	fanController             *controllers.FanController
+	cpuController             *controllers.CPUController
+	tuningController          *controllers.TuningController
+	systemSettingsMu          sync.RWMutex
+	systemSettingsController  *controllers.SystemSettingsController
+	upsConfigMu               sync.RWMutex
+	upsConfigController       *controllers.UPSConfigController
+	arraySlotMu               sync.RWMutex
+	arraySlotController       *controllers.ArraySlotController
+	flashBackupMu             sync.RWMutex
+	flashBackupController     *controllers.FlashBackupController
+	assignableDisksMu         sync.RWMutex
+	assignableDisksProvider   *collectors.AssignableDisksProvider
+	bootInfoMu                sync.RWMutex
+	bootInfoProvider          *collectors.BootInfoProvider
+	hardwareInventoryMu       sync.RWMutex
+	hardwareInventoryProvider *collectors.HardwareInventoryProvider
+	agentSvc                  *agent.Service
+	toolPolicyStore           *domain.ToolPolicyStore
+	tokenStoreMu              sync.RWMutex
+	tokenStore                *domain.TokenStore
 
-	communityAppsCatalog *communityapps.Catalog
-	communityAppsService *communityapps.Service
-	resourceIcons        *resourceicon.Resolver
+	communityAppsCatalog   *communityapps.Catalog
+	communityAppsService   *communityapps.Service
+	pluginLifecycleService *controllers.PluginLifecycleService
+	resourceIcons          *resourceicon.Resolver
 
 	// diskSpinFn replaces the array controller's spin calls in tests.
 	diskSpinFn func(diskID string, up bool) error
@@ -104,6 +130,40 @@ type Server struct {
 	dockerUpdatesRefreshPending bool
 	dockerUpdatesRefreshWG      sync.WaitGroup
 	dockerUpdatesRefreshFn      func(ctx context.Context) (*dto.ContainerUpdatesResult, error)
+
+	// Coalesced best-effort background refresh of UPS telemetry after apcupsd config updates.
+	upsRefreshMu      sync.Mutex
+	upsRefreshRunning bool
+	upsRefreshPending bool
+	upsRefreshStopped bool
+	upsRefreshWG      sync.WaitGroup
+	upsRefreshFn      func(ctx context.Context)
+
+	// Coalesced best-effort background refresh of disk and array telemetry after slot changes.
+	diskArrayRefreshMu          sync.Mutex
+	diskArrayRefreshRunning     bool
+	diskArrayRefreshPending     bool
+	diskArrayRefreshStopped     bool
+	diskArrayRefreshWG          sync.WaitGroup
+	diskArrayRefreshFn          func(ctx context.Context)
+	diskArrayRefreshStopTimeout time.Duration
+
+	// notificationsPublishMu serializes cache installation and Hub publication
+	// in RefreshNotificationsCache so concurrent refreshes never publish
+	// notification snapshots out of order.
+	notificationsPublishMu sync.Mutex
+
+	// Shared SSE log-streaming concurrency limiter and test-injectable defaults.
+	sseLimiterMu            sync.Mutex
+	sseLimiter              *sseStreamLimiter
+	sseMaxLineBytes         int
+	sseHeartbeatInterval    time.Duration
+	sseWriteTimeout         time.Duration
+	sseRotationPollInterval time.Duration
+	pluginLogsDir           string
+	newLogWatcherFn         func() (*fsnotify.Watcher, error)
+	openLogFileFn           func(path string) (*os.File, os.FileInfo, error)
+	dockerLogStreamFn       func(ctx context.Context, containerRef string, opts controllers.ContainerLogStreamOptions) (*controllers.ContainerLogStream, error)
 
 	// Embedded cache store for lock-free atomic access to collector data
 	*CacheStore
@@ -131,7 +191,25 @@ func NewServerWithCollectorManager(ctx *domain.Context, cm CollectorManagerInter
 
 		communityAppsCatalog: communityCatalog,
 		communityAppsService: communityapps.NewHostService(communityCatalog),
+		pluginLifecycleService: controllers.NewPluginLifecycleService(controllers.PluginLifecycleOptions{
+			Hub: ctx.Hub,
+		}),
+		sseLimiter: newSSEStreamLimiter(defaultSSEMaxStreams),
 	}
+
+	s.systemSettingsController = controllers.NewSystemSettingsController(controllers.SystemSettingsOptions{
+		AgentPort:         ctx.Port,
+		OnSettingsUpdated: s.refreshNetworkServicesCache,
+	})
+	s.upsConfigController = controllers.NewUPSConfigController(controllers.UPSConfigOptions{
+		OnUpdated: s.TriggerUPSRefresh,
+	})
+	s.arraySlotController = controllers.NewArraySlotController(controllers.ArraySlotOptions{
+		OnUpdated: s.TriggerDiskAndArrayRefresh,
+	})
+	s.flashBackupController = controllers.NewFlashBackupController(controllers.FlashBackupOptions{
+		SystemInfoFn: s.GetSystemCache,
+	})
 
 	if !ctx.WebSocketDisabled {
 		s.wsHub = NewWSHub()
@@ -158,8 +236,9 @@ func (s *Server) setupRoutes() {
 	// Rate limiting precedes authentication so that unauthenticated floods are
 	// throttled before any credential comparison is performed.
 	s.router.Use(rateLimitMiddleware(newPerClientRateLimiter(rate.Limit(rateLimitPerSecond), rateLimitBurst)))
-	s.router.Use(authMiddlewareWithMCPSecret(s.ctx.APIToken, s.ctx.MCPConnectSecret))
-	s.router.Use(writeLockMiddleware(s.ctx.WritesLocked()))
+	s.router.Use(authMiddlewareWithStore(s.ctx.APIToken, s.ctx.MCPConnectSecret, s.TokenStore))
+	s.router.Use(writeLockMiddlewareDynamic(s.WritesLocked))
+	s.router.Use(rbacMiddleware)
 	s.router.Use(loggingMiddleware)
 	s.router.Use(s.freshnessMiddleware)
 
@@ -186,6 +265,12 @@ func (s *Server) setupRoutes() {
 
 	api := s.router.PathPrefix("/api/v1").Subrouter()
 
+	// Authentication endpoints
+	api.HandleFunc("/auth/me", s.handleAuthMe).Methods(http.MethodGet)
+	api.HandleFunc("/auth/tokens", s.handleAuthTokensList).Methods(http.MethodGet)
+	api.HandleFunc("/auth/tokens", s.handleAuthTokenCreate).Methods(http.MethodPost)
+	api.HandleFunc("/auth/tokens/{id}", s.handleAuthTokenRevoke).Methods(http.MethodDelete)
+
 	// Health check
 	api.HandleFunc("/health", s.handleHealth).Methods("GET")
 	api.HandleFunc("/health/report", s.handleHealthReport).Methods("GET")
@@ -197,6 +282,8 @@ func (s *Server) setupRoutes() {
 	api.HandleFunc("/system", s.handleSystem).Methods("GET")
 	api.HandleFunc("/array", s.handleArray).Methods("GET")
 	api.HandleFunc("/disks", s.handleDisks).Methods("GET")
+	// Static /disks/assignable MUST stay before parameterized /disks/{id}.
+	api.HandleFunc("/disks/assignable", s.handleAssignableDisks).Methods("GET")
 	api.HandleFunc("/disks/{id}", s.handleDisk).Methods("GET")
 	api.HandleFunc("/shares", s.handleShares).Methods("GET")
 	api.HandleFunc("/docker", s.handleDockerList).Methods("GET")
@@ -209,10 +296,13 @@ func (s *Server) setupRoutes() {
 	api.HandleFunc("/docker/port-conflicts", s.handleDockerPortConflicts).Methods("GET")
 	api.HandleFunc("/docker/updates", s.handleDockerCheckUpdates).Methods("GET")
 	api.HandleFunc("/docker/updates/refresh", s.handleDockerUpdatesRefresh).Methods("POST")
+	api.HandleFunc("/docker/update", s.handleDockerBatchUpdate).Methods("POST")
 	api.HandleFunc("/docker/update-all", s.handleDockerUpdateAll).Methods("POST")
+	api.HandleFunc("/docker/autostart", s.handleDockerAutostartOrder).Methods("PUT")
 	api.HandleFunc("/docker/{id}", s.handleDockerInfo).Methods("GET")
 	api.HandleFunc("/docker/{id}/check-update", s.handleDockerCheckUpdate).Methods("GET")
 	api.HandleFunc("/docker/{id}/size", s.handleDockerSize).Methods("GET")
+	api.HandleFunc("/docker/{id}/logs/stream", s.handleDockerLogStream).Methods("GET")
 	api.HandleFunc("/docker/{id}/logs", s.handleDockerLogs).Methods("GET")
 	api.HandleFunc("/docker/{id}/icon", s.handleDockerIcon).Methods("GET")
 	api.HandleFunc("/docker/{id}/update", s.handleDockerUpdate).Methods("POST")
@@ -229,7 +319,10 @@ func (s *Server) setupRoutes() {
 	// System control endpoints
 	api.HandleFunc("/system/reboot", s.handleSystemReboot).Methods("POST")
 	api.HandleFunc("/system/shutdown", s.handleSystemShutdown).Methods("POST")
+	api.HandleFunc("/system/boot", s.handleSystemBoot).Methods("GET")
 	api.HandleFunc("/system/flash", s.handleFlashHealth).Methods("GET") // Issue #51
+	api.HandleFunc("/system/flash/backup", s.handleFlashBackupDownload).Methods("GET")
+	api.HandleFunc("/system/flash/backup", s.handleFlashBackupCreate).Methods("POST")
 	api.HandleFunc("/network", s.handleNetwork).Methods("GET")
 	api.HandleFunc("/network/access-urls", s.handleNetworkAccessURLs).Methods("GET")
 	api.HandleFunc("/network/cards", s.handleNetworkCards).Methods("GET")
@@ -249,6 +342,8 @@ func (s *Server) setupRoutes() {
 	api.HandleFunc("/hardware/cache", s.handleHardwareCache).Methods("GET")
 	api.HandleFunc("/hardware/memory-array", s.handleHardwareMemoryArray).Methods("GET")
 	api.HandleFunc("/hardware/memory-devices", s.handleHardwareMemoryDevices).Methods("GET")
+	api.HandleFunc("/hardware/pci", s.handleHardwarePCI).Methods("GET")
+	api.HandleFunc("/hardware/usb", s.handleHardwareUSB).Methods("GET")
 
 	// Control endpoints
 	api.HandleFunc("/docker/{id}/start", s.handleDockerStart).Methods("POST")
@@ -284,6 +379,8 @@ func (s *Server) setupRoutes() {
 	api.HandleFunc("/array/parity-check/history", s.handleParityCheckHistory).Methods("GET")
 	api.HandleFunc("/array/parity-check/schedule", s.handleParitySchedule).Methods("GET") // Issue #47
 	api.HandleFunc("/array/clear-disk-stats", s.handleClearDiskStats).Methods("POST")
+	api.HandleFunc("/array/slots/{slot}", s.handleAssignArraySlot).Methods("PUT")
+	api.HandleFunc("/array/slots/{slot}", s.handleUnassignArraySlot).Methods("DELETE")
 	api.HandleFunc("/disks/{id}/spinup", s.handleDiskSpinUp).Methods("POST")
 	api.HandleFunc("/disks/{id}/spindown", s.handleDiskSpinDown).Methods("POST")
 
@@ -298,11 +395,23 @@ func (s *Server) setupRoutes() {
 	api.HandleFunc("/settings/mover", s.handleMoverSettings).Methods("GET")                  // Issue #48
 	api.HandleFunc("/settings/services", s.handleServiceStatus).Methods("GET")               // Issue #49
 	api.HandleFunc("/settings/network-services", s.handleNetworkServices).Methods("GET")     // Network services status
+	api.HandleFunc("/settings/time", s.handleGetSystemTime).Methods("GET")                   // Issue #421
+	api.HandleFunc("/settings/timezones", s.handleListTimezones).Methods("GET")              // Issue #421
+	api.HandleFunc("/settings/ssh", s.handleGetSSHSettings).Methods("GET")                   // Issue #422
+	api.HandleFunc("/settings/ups", s.handleGetUPSConfig).Methods("GET")                     // Issue #429
 
-	// Plugin endpoints (Issue #52)
+	// Plugin endpoints (Issue #52, #410)
+	// Static sub-paths MUST stay before any parameterized /plugins/{name}/... routes.
 	api.HandleFunc("/plugins", s.handlePluginList).Methods("GET")
 	api.HandleFunc("/plugins/check-updates", s.handlePluginCheckUpdates).Methods("GET")
 	api.HandleFunc("/plugins/updates/refresh", s.handlePluginUpdatesRefresh).Methods("POST")
+	api.HandleFunc("/plugins/install", s.handlePluginInstall).Methods("POST")
+	api.HandleFunc("/plugins/update-all", s.handlePluginUpdateAll).Methods("POST")
+	api.HandleFunc("/plugins/operations", s.handlePluginOperationsList).Methods("GET")
+	api.HandleFunc("/plugins/operations/{id}", s.handlePluginOperationGet).Methods("GET")
+	api.HandleFunc("/plugins/operations/{id}/cancel", s.handlePluginOperationCancel).Methods("POST")
+	api.HandleFunc("/plugins/{name}/update", s.handlePluginUpdate).Methods("POST")
+	api.HandleFunc("/plugins/{name}", s.handlePluginRemove).Methods("DELETE")
 
 	// Update status endpoint (Issue #50)
 	api.HandleFunc("/updates", s.handleUpdateStatus).Methods("GET")
@@ -319,6 +428,9 @@ func (s *Server) setupRoutes() {
 	// Configuration endpoints (write)
 	api.HandleFunc("/shares/{name}/config", s.handleUpdateShareConfig).Methods("POST")
 	api.HandleFunc("/settings/system", s.handleUpdateSystemSettings).Methods("POST")
+	api.HandleFunc("/settings/time", s.handleUpdateSystemTime).Methods("PUT")
+	api.HandleFunc("/settings/ssh", s.handleUpdateSSHSettings).Methods("PUT")
+	api.HandleFunc("/settings/ups", s.handleUpdateUPSConfig).Methods("PUT")
 
 	// User Scripts endpoints
 	api.HandleFunc("/user-scripts", s.handleUserScripts).Methods("GET")
@@ -329,21 +441,29 @@ func (s *Server) setupRoutes() {
 
 	// Log file endpoints
 	api.HandleFunc("/logs", s.handleLogs).Methods("GET")
+	api.HandleFunc("/logs/{filename:.+}/stream", s.handleLogStream).Methods("GET")
 	api.HandleFunc("/logs/{filename}", s.handleLogFile).Methods("GET")
 
 	// Notification endpoints (monitoring)
+	// Static sub-paths MUST stay before parameterized /notifications/{id}.
 	api.HandleFunc("/notifications", s.handleNotifications).Methods("GET")
 	api.HandleFunc("/notifications/unread", s.handleNotificationsUnread).Methods("GET")
 	api.HandleFunc("/notifications/archive", s.handleNotificationsArchive).Methods("GET")
 	api.HandleFunc("/notifications/overview", s.handleNotificationsOverview).Methods("GET")
+	api.HandleFunc("/notifications/warnings-and-alerts", s.handleNotificationsWarningsAndAlerts).Methods("GET")
 	api.HandleFunc("/notifications/{id}", s.handleNotificationByID).Methods("GET")
 
 	// Notification endpoints (control)
+	// Static sub-paths MUST stay before parameterized /notifications/{id}.
 	api.HandleFunc("/notifications", s.handleCreateNotification).Methods("POST")
+	api.HandleFunc("/notifications/archive/all", s.handleArchiveAllNotifications).Methods("POST")
+	api.HandleFunc("/notifications/unarchive/all", s.handleUnarchiveAllNotifications).Methods("POST")
+	api.HandleFunc("/notifications/archive/batch", s.handleArchiveNotificationsBatch).Methods("POST")
+	api.HandleFunc("/notifications/unarchive/batch", s.handleUnarchiveNotificationsBatch).Methods("POST")
+	api.HandleFunc("/notifications/archive", s.handlePurgeArchivedNotifications).Methods("DELETE")
 	api.HandleFunc("/notifications/{id}/archive", s.handleArchiveNotification).Methods("POST")
 	api.HandleFunc("/notifications/{id}/unarchive", s.handleUnarchiveNotification).Methods("POST")
 	api.HandleFunc("/notifications/{id}", s.handleDeleteNotification).Methods("DELETE")
-	api.HandleFunc("/notifications/archive/all", s.handleArchiveAllNotifications).Methods("POST")
 
 	// Unassigned Devices endpoints (monitoring)
 	api.HandleFunc("/unassigned", s.handleUnassignedDevices).Methods("GET")
@@ -577,7 +697,44 @@ func (s *Server) Stop() {
 		}
 	}
 	s.dockerUpdatesRefreshWG.Wait()
+	s.upsRefreshMu.Lock()
+	s.upsRefreshStopped = true
+	s.upsRefreshMu.Unlock()
+	s.upsRefreshWG.Wait()
+	s.diskArrayRefreshMu.Lock()
+	s.diskArrayRefreshStopped = true
+	s.diskArrayRefreshMu.Unlock()
+	s.waitDiskArrayRefreshStop()
 	s.communityAppsService.Close()
+	if s.pluginLifecycleService != nil {
+		s.pluginLifecycleService.Close()
+	}
+}
+
+// WaitPluginRemove blocks until a plugin remove left running by Stop has finished.
+func (s *Server) WaitPluginRemove() {
+	s.pluginLifecycleService.Wait()
+}
+
+func (s *Server) waitDiskArrayRefreshStop() {
+	done := make(chan struct{})
+	go func() {
+		s.diskArrayRefreshWG.Wait()
+		close(done)
+	}()
+
+	timeout := s.diskArrayRefreshStopTimeout
+	if timeout <= 0 {
+		timeout = defaultDiskArrayRefreshStopTimeout
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case <-done:
+	case <-timer.C:
+		logger.Warning("API: timed out after %v waiting for background disk/array refresh to stop", timeout)
+	}
 }
 
 // TriggerDockerUpdatesRefresh starts a coalesced background refresh of the
@@ -639,13 +796,166 @@ func (s *Server) TriggerDockerUpdatesRefresh() {
 }
 
 // TriggerDockerRefresh requests an immediate refresh of the Docker container and
-// network collectors when dynamic collection orchestration is active.
+// network collectors. In Manual mode it uses the collector manager's runners.
 func (s *Server) TriggerDockerRefresh() {
-	if s == nil || s.dynamic == nil {
+	if s == nil {
 		return
 	}
-	s.dynamic.RequestRefresh("docker")
-	s.dynamic.RequestRefresh("docker_networks")
+	if s.dynamic != nil {
+		s.dynamic.RequestRefresh("docker")
+		s.dynamic.RequestRefresh("docker_networks")
+		return
+	}
+	if tr, ok := s.collectorManager.(collectorTriggerer); ok {
+		tr.TriggerCollector("docker")
+		tr.TriggerCollector("docker_networks")
+	}
+}
+
+// TriggerUPSRefresh requests a best-effort asynchronous refresh of the UPS
+// collector after apcupsd configuration changes. In Dynamic mode it delegates
+// to the collector manager when active; otherwise it runs a coalesced
+// background collection pass so the HTTP response is never blocked.
+func (s *Server) TriggerUPSRefresh() {
+	if s == nil {
+		return
+	}
+	if s.dynamic != nil {
+		if _, ok := s.dynamic.RequestRefresh("ups"); ok {
+			return
+		}
+	}
+	if s.ctx == nil || s.ctx.Hub == nil || s.cancelCtx == nil {
+		return
+	}
+
+	s.upsRefreshMu.Lock()
+	if s.upsRefreshStopped || s.cancelCtx.Err() != nil {
+		s.upsRefreshMu.Unlock()
+		return
+	}
+	if s.upsRefreshRunning {
+		s.upsRefreshPending = true
+		s.upsRefreshMu.Unlock()
+		return
+	}
+	s.upsRefreshRunning = true
+	refreshFn := s.upsRefreshFn
+	s.upsRefreshWG.Add(1)
+	s.upsRefreshMu.Unlock()
+
+	go func() {
+		defer s.upsRefreshWG.Done()
+		for {
+			if s.cancelCtx.Err() == nil {
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							logger.LogPanicWithStack("UPS background refresh", r)
+						}
+					}()
+					if refreshFn != nil {
+						refreshFn(s.cancelCtx)
+					} else {
+						collectors.NewUPSCollector(s.ctx).CollectWithContext(s.cancelCtx)
+					}
+				}()
+			}
+
+			s.upsRefreshMu.Lock()
+			if !s.upsRefreshPending || s.upsRefreshStopped || s.cancelCtx.Err() != nil {
+				s.upsRefreshPending = false
+				s.upsRefreshRunning = false
+				s.upsRefreshMu.Unlock()
+				return
+			}
+			s.upsRefreshPending = false
+			refreshFn = s.upsRefreshFn
+			s.upsRefreshMu.Unlock()
+		}
+	}()
+}
+
+// TriggerDiskAndArrayRefresh requests best-effort asynchronous refreshes of the
+// disk and array collectors after array slot assignment changes. When a
+// collector manager is wired, refreshes are routed through the single managed
+// collector runners (in both Dynamic and Manual modes) so scheduled runs and
+// post-mutation refreshes remain serialized. Only when no collector manager is
+// wired (or when diskArrayRefreshFn is injected in tests) does it run a
+// coalesced background collection pass.
+func (s *Server) TriggerDiskAndArrayRefresh() {
+	if s == nil {
+		return
+	}
+	if s.diskArrayRefreshFn == nil {
+		if s.dynamic != nil {
+			s.dynamic.RequestRefresh("disk")
+			s.dynamic.RequestRefresh("array")
+			return
+		}
+		if tr, ok := s.collectorManager.(collectorTriggerer); ok {
+			tr.TriggerCollector("disk")
+			tr.TriggerCollector("array")
+			return
+		}
+		if s.collectorManager != nil {
+			return
+		}
+	}
+	if s.ctx == nil || s.ctx.Hub == nil || s.cancelCtx == nil {
+		return
+	}
+
+	s.diskArrayRefreshMu.Lock()
+	if s.diskArrayRefreshStopped || s.cancelCtx.Err() != nil {
+		s.diskArrayRefreshMu.Unlock()
+		return
+	}
+	if s.diskArrayRefreshRunning {
+		s.diskArrayRefreshPending = true
+		s.diskArrayRefreshMu.Unlock()
+		return
+	}
+	s.diskArrayRefreshRunning = true
+	refreshFn := s.diskArrayRefreshFn
+	s.diskArrayRefreshWG.Add(1)
+	s.diskArrayRefreshMu.Unlock()
+
+	go func() {
+		defer s.diskArrayRefreshWG.Done()
+		for {
+			if s.cancelCtx.Err() == nil {
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							logger.LogPanicWithStack("Disk/Array background refresh", r)
+						}
+					}()
+					if refreshFn != nil {
+						refreshFn(s.cancelCtx)
+						return
+					}
+					if s.cancelCtx.Err() == nil {
+						collectors.NewDiskCollector(s.ctx).CollectWithContext(s.cancelCtx)
+					}
+					if s.cancelCtx.Err() == nil {
+						collectors.NewArrayCollector(s.ctx).Collect()
+					}
+				}()
+			}
+
+			s.diskArrayRefreshMu.Lock()
+			if !s.diskArrayRefreshPending || s.diskArrayRefreshStopped || s.cancelCtx.Err() != nil {
+				s.diskArrayRefreshPending = false
+				s.diskArrayRefreshRunning = false
+				s.diskArrayRefreshMu.Unlock()
+				return
+			}
+			s.diskArrayRefreshPending = false
+			refreshFn = s.diskArrayRefreshFn
+			s.diskArrayRefreshMu.Unlock()
+		}
+	}()
 }
 
 func (s *Server) subscribeToEvents(ctx context.Context, readyWg *sync.WaitGroup) {
@@ -671,9 +981,10 @@ func (s *Server) subscribeToEvents(ctx context.Context, readyWg *sync.WaitGroup)
 			return
 		case msg := <-ch:
 			if handler, ok := dispatch[reflect.TypeOf(msg)]; ok {
-				handler(s.CacheStore, msg)
-				s.markInstalled(typeToTopic[reflect.TypeOf(msg)], time.Now())
-				logger.Debug("Cache: Updated %T", msg)
+				if handler(s.CacheStore, msg) {
+					s.markInstalled(typeToTopic[reflect.TypeOf(msg)], time.Now())
+					logger.Debug("Cache: Updated %T", msg)
+				}
 			} else {
 				logger.Warning("Cache: Received unknown event type: %T", msg)
 			}
@@ -686,6 +997,7 @@ func (s *Server) broadcastEvents(ctx context.Context, readyWg *sync.WaitGroup) {
 	typeToTopic := buildTypeToTopicMap()
 	readyWg.Done()
 
+	var lastNotificationsTS time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -693,6 +1005,11 @@ func (s *Server) broadcastEvents(ctx context.Context, readyWg *sync.WaitGroup) {
 			s.ctx.Hub.Unsub(ch)
 			return
 		case msg := <-ch:
+			if list, ok := msg.(*dto.NotificationList); ok {
+				if !s.acceptNotificationBroadcast(list, &lastNotificationsTS) {
+					continue
+				}
+			}
 			topic := "update"
 			if t, ok := typeToTopic[reflect.TypeOf(msg)]; ok {
 				topic = t
@@ -700,6 +1017,26 @@ func (s *Server) broadcastEvents(ctx context.Context, readyWg *sync.WaitGroup) {
 			s.wsHub.Broadcast(topic, msg)
 		}
 	}
+}
+
+// acceptNotificationBroadcast drops nil or out-of-order notification snapshots
+// before they are broadcast to WebSocket clients. A snapshot is rejected if its
+// timestamp is strictly older than either the currently cached snapshot or the
+// most recently broadcast notification snapshot.
+func (s *Server) acceptNotificationBroadcast(list *dto.NotificationList, lastTS *time.Time) bool {
+	if list == nil {
+		return false
+	}
+	if cur := s.GetNotificationsCache(); cur != nil && !cur.Timestamp.IsZero() && !list.Timestamp.IsZero() && list.Timestamp.Before(cur.Timestamp) {
+		return false
+	}
+	if !lastTS.IsZero() && !list.Timestamp.IsZero() && list.Timestamp.Before(*lastTS) {
+		return false
+	}
+	if !list.Timestamp.IsZero() {
+		*lastTS = list.Timestamp
+	}
+	return true
 }
 
 // ListLogFiles returns a list of available log files.
@@ -762,10 +1099,18 @@ func (s *Server) GetContext() *domain.Context {
 	return s.ctx
 }
 
+// getConfigCollector returns the configured boot config collector, defaulting
+// to the production /boot/config collector when none has been injected.
+func (s *Server) getConfigCollector() *collectors.ConfigCollector {
+	if s.configCollector != nil {
+		return s.configCollector
+	}
+	return collectors.NewConfigCollector()
+}
+
 // GetSystemSettings returns system settings from config collector.
 func (s *Server) GetSystemSettings() *dto.SystemSettings {
-	configCollector := collectors.NewConfigCollector()
-	settings, err := configCollector.GetSystemSettings()
+	settings, err := s.getConfigCollector().GetSystemSettings()
 	if err != nil {
 		logger.Error("Failed to get system settings: %v", err)
 		return nil
@@ -775,8 +1120,7 @@ func (s *Server) GetSystemSettings() *dto.SystemSettings {
 
 // GetDockerSettings returns Docker daemon settings from config collector.
 func (s *Server) GetDockerSettings() *dto.DockerSettings {
-	configCollector := collectors.NewConfigCollector()
-	settings, err := configCollector.GetDockerSettings()
+	settings, err := s.getConfigCollector().GetDockerSettings()
 	if err != nil {
 		logger.Error("Failed to get Docker settings: %v", err)
 		return nil
@@ -786,8 +1130,7 @@ func (s *Server) GetDockerSettings() *dto.DockerSettings {
 
 // GetVMSettings returns VM manager settings from config collector.
 func (s *Server) GetVMSettings() *dto.VMSettings {
-	configCollector := collectors.NewConfigCollector()
-	settings, err := configCollector.GetVMSettings()
+	settings, err := s.getConfigCollector().GetVMSettings()
 	if err != nil {
 		logger.Error("Failed to get VM settings: %v", err)
 		return nil
@@ -797,8 +1140,7 @@ func (s *Server) GetVMSettings() *dto.VMSettings {
 
 // GetDiskSettings returns disk settings from config collector.
 func (s *Server) GetDiskSettings() *dto.DiskSettings {
-	configCollector := collectors.NewConfigCollector()
-	settings, err := configCollector.GetDiskSettings()
+	settings, err := s.getConfigCollector().GetDiskSettings()
 	if err != nil {
 		logger.Error("Failed to get disk settings: %v", err)
 		return nil
@@ -808,8 +1150,7 @@ func (s *Server) GetDiskSettings() *dto.DiskSettings {
 
 // GetShareConfig returns configuration for a specific share.
 func (s *Server) GetShareConfig(name string) *dto.ShareConfig {
-	configCollector := collectors.NewConfigCollector()
-	config, err := configCollector.GetShareConfig(name)
+	config, err := s.getConfigCollector().GetShareConfig(name)
 	if err != nil {
 		logger.Error("Failed to get share config for %s: %v", name, err)
 		return nil
@@ -891,6 +1232,12 @@ func (s *Server) GetHealthStatus() map[string]any {
 	return health
 }
 
+// SetConfigCollector injects the boot config collector used by config endpoints
+// and settings methods. Passing nil reverts to the default /boot/config collector.
+func (s *Server) SetConfigCollector(cc *collectors.ConfigCollector) {
+	s.configCollector = cc
+}
+
 // SetResourceIcons sets the resolver shared with the Docker and VM collectors.
 func (s *Server) SetResourceIcons(icons *resourceicon.Resolver) {
 	s.resourceIcons = icons
@@ -933,6 +1280,139 @@ func (s *Server) SetTuningController(tc *controllers.TuningController) {
 	s.tuningController = tc
 }
 
+// SetSystemSettingsController injects the controller used by persistent system
+// time and SSH configuration endpoints and MCP tools.
+func (s *Server) SetSystemSettingsController(ctrl *controllers.SystemSettingsController) {
+	if ctrl != nil {
+		ctrl.SetOnSettingsUpdatedIfNil(s.refreshNetworkServicesCache)
+	}
+	s.systemSettingsMu.Lock()
+	s.systemSettingsController = ctrl
+	s.systemSettingsMu.Unlock()
+}
+
+// GetSystemSettingsController returns the shared system settings controller,
+// lazily initializing a single instance if none is currently set.
+func (s *Server) GetSystemSettingsController() *controllers.SystemSettingsController {
+	s.systemSettingsMu.RLock()
+	ctrl := s.systemSettingsController
+	s.systemSettingsMu.RUnlock()
+	if ctrl != nil {
+		return ctrl
+	}
+
+	s.systemSettingsMu.Lock()
+	defer s.systemSettingsMu.Unlock()
+	if s.systemSettingsController == nil {
+		port := 0
+		if s.ctx != nil {
+			port = s.ctx.Port
+		}
+		s.systemSettingsController = controllers.NewSystemSettingsController(controllers.SystemSettingsOptions{
+			AgentPort:         port,
+			OnSettingsUpdated: s.refreshNetworkServicesCache,
+		})
+	}
+	return s.systemSettingsController
+}
+
+func (s *Server) refreshNetworkServicesCache() {
+	s.RefreshNetworkServicesCache(s.networkServicesStatus)
+}
+
+// SetUPSConfigController injects the controller used by built-in apcupsd UPS
+// configuration endpoints and MCP tools.
+func (s *Server) SetUPSConfigController(ctrl *controllers.UPSConfigController) {
+	if ctrl != nil {
+		ctrl.SetOnUpdatedIfNil(s.TriggerUPSRefresh)
+	}
+	s.upsConfigMu.Lock()
+	s.upsConfigController = ctrl
+	s.upsConfigMu.Unlock()
+}
+
+// GetUPSConfigController returns the shared apcupsd UPS configuration
+// controller, lazily initializing a single instance if none is currently set.
+func (s *Server) GetUPSConfigController() *controllers.UPSConfigController {
+	s.upsConfigMu.RLock()
+	ctrl := s.upsConfigController
+	s.upsConfigMu.RUnlock()
+	if ctrl != nil {
+		return ctrl
+	}
+
+	s.upsConfigMu.Lock()
+	defer s.upsConfigMu.Unlock()
+	if s.upsConfigController == nil {
+		s.upsConfigController = controllers.NewUPSConfigController(controllers.UPSConfigOptions{
+			OnUpdated: s.TriggerUPSRefresh,
+		})
+	}
+	return s.upsConfigController
+}
+
+// SetArraySlotController injects the controller used by guarded array slot
+// assignment REST endpoints.
+func (s *Server) SetArraySlotController(ctrl *controllers.ArraySlotController) {
+	if ctrl != nil {
+		ctrl.SetOnUpdatedIfNil(s.TriggerDiskAndArrayRefresh)
+	}
+	s.arraySlotMu.Lock()
+	s.arraySlotController = ctrl
+	s.arraySlotMu.Unlock()
+}
+
+// GetArraySlotController returns the shared array slot assignment controller,
+// lazily initializing a single instance if none is currently set.
+func (s *Server) GetArraySlotController() *controllers.ArraySlotController {
+	s.arraySlotMu.RLock()
+	ctrl := s.arraySlotController
+	s.arraySlotMu.RUnlock()
+	if ctrl != nil {
+		return ctrl
+	}
+
+	s.arraySlotMu.Lock()
+	defer s.arraySlotMu.Unlock()
+	if s.arraySlotController == nil {
+		s.arraySlotController = controllers.NewArraySlotController(controllers.ArraySlotOptions{
+			OnUpdated: s.TriggerDiskAndArrayRefresh,
+		})
+	}
+	return s.arraySlotController
+}
+
+// SetFlashBackupController injects the controller used by flash drive backup
+// REST endpoints and MCP tools.
+func (s *Server) SetFlashBackupController(ctrl *controllers.FlashBackupController) {
+	if ctrl != nil {
+		ctrl.SetSystemInfoFnIfNil(s.GetSystemCache)
+	}
+	s.flashBackupMu.Lock()
+	s.flashBackupController = ctrl
+	s.flashBackupMu.Unlock()
+}
+
+// GetFlashBackupController returns the shared flash backup controller, lazily
+// initializing a single instance if none is currently set.
+func (s *Server) GetFlashBackupController() *controllers.FlashBackupController {
+	s.flashBackupMu.RLock()
+	ctrl := s.flashBackupController
+	s.flashBackupMu.RUnlock()
+	if ctrl != nil {
+		return ctrl
+	}
+
+	s.flashBackupMu.Lock()
+	defer s.flashBackupMu.Unlock()
+	if s.flashBackupController == nil {
+		s.flashBackupController = controllers.NewFlashBackupController(controllers.FlashBackupOptions{
+			SystemInfoFn: s.GetSystemCache,
+		})
+	}
+	return s.flashBackupController
+}
+
 // SetAgent wires the agent service into the API server.
 func (s *Server) SetAgent(svc *agent.Service) {
 	s.agentSvc = svc
@@ -941,6 +1421,47 @@ func (s *Server) SetAgent(svc *agent.Service) {
 // SetToolPolicyStore injects the tool policy store for per-tool access control.
 func (s *Server) SetToolPolicyStore(tps *domain.ToolPolicyStore) {
 	s.toolPolicyStore = tps
+}
+
+// SetTokenStore injects the managed API token store for scoped token auth and management.
+func (s *Server) SetTokenStore(ts *domain.TokenStore) {
+	s.tokenStoreMu.Lock()
+	s.tokenStore = ts
+	s.tokenStoreMu.Unlock()
+}
+
+// TokenStore returns the managed API token store, or nil if none is configured.
+func (s *Server) TokenStore() *domain.TokenStore {
+	s.tokenStoreMu.RLock()
+	ts := s.tokenStore
+	s.tokenStoreMu.RUnlock()
+	return ts
+}
+
+// AuthActive reports whether bearer authentication is currently enforced via
+// either the legacy API_TOKEN or at least one non-revoked managed token.
+func (s *Server) AuthActive() bool {
+	hasManaged := false
+	if ts := s.TokenStore(); ts != nil {
+		hasManaged = ts.RequiresAuth()
+	}
+	if s.ctx == nil {
+		return hasManaged
+	}
+	return s.ctx.AuthEnabled(hasManaged)
+}
+
+// WritesLocked reports whether unauthenticated network writes are currently
+// locked (ADR 0005), accounting dynamically for managed tokens.
+func (s *Server) WritesLocked() bool {
+	hasManaged := false
+	if ts := s.TokenStore(); ts != nil {
+		hasManaged = ts.RequiresAuth()
+	}
+	if s.ctx == nil {
+		return !hasManaged
+	}
+	return s.ctx.WritesLockedWithManagedTokens(hasManaged)
 }
 
 // BroadcastAgentEvent implements agent.Broadcaster: streams agent events to WS clients

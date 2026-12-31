@@ -14,7 +14,7 @@ import (
 type eventBinding struct {
 	topicName string
 	msgType   reflect.Type
-	update    func(*CacheStore, any)
+	update    func(*CacheStore, any) bool
 }
 
 // bind creates a type-safe eventBinding using generics. The Topic[T] parameter
@@ -23,7 +23,20 @@ func bind[T any](topic domain.Topic[T], fn func(*CacheStore, T)) eventBinding {
 	return eventBinding{
 		topicName: topic.Name,
 		msgType:   reflect.TypeFor[T](),
-		update:    func(c *CacheStore, v any) { fn(c, v.(T)) },
+		update: func(c *CacheStore, v any) bool {
+			fn(c, v.(T))
+			return true
+		},
+	}
+}
+
+// bindChecked creates an eventBinding whose update function reports whether the
+// cache actually accepted the incoming snapshot.
+func bindChecked[T any](topic domain.Topic[T], fn func(*CacheStore, T) bool) eventBinding {
+	return eventBinding{
+		topicName: topic.Name,
+		msgType:   reflect.TypeFor[T](),
+		update:    func(c *CacheStore, v any) bool { return fn(c, v.(T)) },
 	}
 }
 
@@ -79,8 +92,8 @@ func cacheBindings() []eventBinding {
 		bind(constants.TopicRegistrationUpdate, func(c *CacheStore, v *dto.Registration) {
 			c.registrationCache.Store(v)
 		}),
-		bind(constants.TopicNotificationsUpdate, func(c *CacheStore, v *dto.NotificationList) {
-			c.notificationsCache.Store(v)
+		bindChecked(constants.TopicNotificationsUpdate, func(c *CacheStore, v *dto.NotificationList) bool {
+			return c.StoreNotificationsCache(v)
 		}),
 		bind(constants.TopicUnassignedDevicesUpdate, func(c *CacheStore, v *dto.UnassignedDeviceList) {
 			c.unassignedCache.Store(v)
@@ -128,8 +141,8 @@ func cacheBindings() []eventBinding {
 }
 
 // buildCacheDispatch creates a type-to-handler map for O(1) event dispatch.
-func buildCacheDispatch(bindings []eventBinding) map[reflect.Type]func(*CacheStore, any) {
-	m := make(map[reflect.Type]func(*CacheStore, any), len(bindings))
+func buildCacheDispatch(bindings []eventBinding) map[reflect.Type]func(*CacheStore, any) bool {
+	m := make(map[reflect.Type]func(*CacheStore, any) bool, len(bindings))
 	for _, b := range bindings {
 		m[b.msgType] = b.update
 	}
@@ -141,7 +154,7 @@ func buildCacheDispatch(bindings []eventBinding) map[reflect.Type]func(*CacheSto
 // This ensures adding a new cache binding automatically enables its broadcast.
 func broadcastTopicNames() []string {
 	bindings := cacheBindings()
-	names := make([]string, 0, len(bindings)+2)
+	names := make([]string, 0, len(bindings)+3)
 	for _, b := range bindings {
 		names = append(names, b.topicName)
 	}
@@ -149,6 +162,8 @@ func broadcastTopicNames() []string {
 	names = append(names, constants.TopicCollectorStateChange.Name)
 	// SourceStatusChanged is broadcast but not cached.
 	names = append(names, constants.TopicSourceStatusChanged.Name)
+	// PluginOperationUpdate is broadcast but not cached.
+	names = append(names, constants.TopicPluginOperationUpdate.Name)
 	return names
 }
 
@@ -156,11 +171,13 @@ func broadcastTopicNames() []string {
 // for resolving the topic name of a broadcast message.
 func buildTypeToTopicMap() map[reflect.Type]string {
 	bindings := cacheBindings()
-	m := make(map[reflect.Type]string, len(bindings)+1)
+	m := make(map[reflect.Type]string, len(bindings)+2)
 	for _, b := range bindings {
 		m[b.msgType] = b.topicName
 	}
 	// SourceStatus is broadcast but not cached.
 	m[reflect.TypeFor[dto.SourceStatus]()] = "source_status_changed"
+	// PluginOperation is broadcast but not cached.
+	m[reflect.TypeFor[*dto.PluginOperation]()] = constants.TopicPluginOperationUpdate.Name
 	return m
 }

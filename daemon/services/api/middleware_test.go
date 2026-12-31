@@ -191,6 +191,35 @@ func TestRecoveryMiddleware(t *testing.T) {
 			t.Errorf("Status code = %d, want %d", rr.Code, http.StatusInternalServerError)
 		}
 	})
+
+	t.Run("re-panics http.ErrAbortHandler without writing 500", func(t *testing.T) {
+		handler := recoveryMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("partial"))
+			panic(http.ErrAbortHandler)
+		}))
+
+		req := httptest.NewRequest("GET", "/test", nil)
+		rr := httptest.NewRecorder()
+
+		var recovered any
+		func() {
+			defer func() {
+				recovered = recover()
+			}()
+			handler.ServeHTTP(rr, req)
+		}()
+
+		if recovered != http.ErrAbortHandler {
+			t.Fatalf("recovered = %v, want http.ErrAbortHandler", recovered)
+		}
+		if rr.Code != http.StatusOK {
+			t.Errorf("Status code = %d, want %d", rr.Code, http.StatusOK)
+		}
+		if strings.Contains(rr.Body.String(), "Internal Server Error") {
+			t.Errorf("body unexpectedly contains 500 error: %q", rr.Body.String())
+		}
+	})
 }
 
 func TestMiddlewareChain(t *testing.T) {
@@ -357,7 +386,7 @@ func TestAuthMiddleware(t *testing.T) {
 
 	// reached records whether the request made it past the middleware.
 	newHandler := func(configured string, reached *bool) http.Handler {
-		return authMiddlewareWithMCPSecret(configured, "")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return authMiddlewareWithStore(configured, "", nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			*reached = true
 			w.WriteHeader(http.StatusOK)
 		}))
@@ -687,7 +716,7 @@ func TestAuthMiddlewareWithMCPSecret(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reached := false
-			h := authMiddlewareWithMCPSecret(tt.apiToken, tt.mcpSecret)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			h := authMiddlewareWithStore(tt.apiToken, tt.mcpSecret, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				reached = true
 				w.WriteHeader(http.StatusOK)
 			}))
@@ -760,7 +789,7 @@ func TestWriteLockMiddleware(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reached := false
-			handler := writeLockMiddleware(tt.locked)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			handler := writeLockMiddlewareDynamic(func() bool { return tt.locked })(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				reached = true
 				w.WriteHeader(http.StatusOK)
 			}))

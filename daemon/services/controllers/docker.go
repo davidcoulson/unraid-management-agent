@@ -1,11 +1,11 @@
 package controllers
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"runtime"
 	"slices"
@@ -199,138 +199,11 @@ func (dc *DockerController) Remove(containerID string, removeImage bool) error {
 	return nil
 }
 
-// dockerAutostartFile is the path to the Unraid autostart list. It is a package-level
-// variable so tests can point it at a temp file without touching the real path.
-//
-// VERIFIED 2026-06-07 on Unraid 7.x (192.168.20.21):
-//   - /var/lib/docker/unraid-autostart contains one container NAME per line (no quotes,
-//     no extra fields), in the order Unraid starts them at boot. The file is the
-//     canonical source of truth for which containers auto-start — the WebUI reads/writes
-//     this file directly. Empty lines are ignored by Unraid.
-//   - /boot/config/plugins/dockerMan/userprefs.cfg holds the UI ordering (indexed
-//     key=value pairs) and is NOT the runtime autostart gate; do not write to it.
-var dockerAutostartFile = "/var/lib/docker/unraid-autostart"
-
 // SetAutostart enables or disables autostart for a container by adding or removing its
-// name from the Unraid autostart file (/var/lib/docker/unraid-autostart).
-//
-// The file format is one container name per line (plain text, no quotes). Order is
-// preserved for names that remain in the file. The write is atomic (write-then-rename).
-// The container ID is resolved to a name via ContainerInspect when it does not look like
-// a plain name (i.e. when a Docker daemon is reachable and the ID is a hash).
+// name from the Unraid autostart file (/var/lib/docker/unraid-autostart), preserving
+// any existing wait delay when enabling.
 func (dc *DockerController) SetAutostart(containerID string, enabled bool) error {
-	logger.Info("Docker: SetAutostart(%s, %v)", containerID, enabled)
-
-	// Resolve the container name. The autostart file uses names, not IDs.
-	name, err := dc.resolveContainerName(containerID)
-	if err != nil {
-		return fmt.Errorf("cannot resolve container name for %q: %w", containerID, err)
-	}
-
-	return modifyAutostartFile(dockerAutostartFile, name, enabled)
-}
-
-// resolveContainerName returns the plain container name for a given ID or name.
-// If the Docker daemon is unreachable (no client), the input is returned unchanged so
-// that callers that already have a plain name (e.g. from the cache) still work.
-func (dc *DockerController) resolveContainerName(containerID string) (string, error) {
-	if err := dc.initClient(); err != nil {
-		// No daemon available — treat containerID as the name as-is.
-		logger.Warning("Docker: daemon unavailable for name resolution, using %q as-is: %v", containerID, err)
-		return containerID, nil
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	info, err := dc.client.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
-	if err != nil {
-		return "", fmt.Errorf("ContainerInspect failed: %w", err)
-	}
-
-	name := strings.TrimPrefix(info.Container.Name, "/")
-	return name, nil
-}
-
-// modifyAutostartFile is the pure, testable file-manipulation helper.
-// It reads the autostart file at path, adds or removes containerName, and writes the
-// result atomically. Order of existing entries is preserved; appends at end when adding.
-func modifyAutostartFile(path, containerName string, enabled bool) error {
-	// Read existing entries (file may not exist yet — treat as empty).
-	// path is the package-level dockerAutostartFile constant (or a test temp path) — not user input.
-	data, err := os.ReadFile(path) //nolint:gosec // G304: path is a controlled constant, not user input
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("failed to read autostart file %s: %w", path, err)
-	}
-
-	// Parse: split on newlines, keep non-empty, non-duplicate names.
-	lines := strings.Split(string(data), "\n")
-	entries := make([]string, 0, len(lines))
-	found := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if trimmed == containerName {
-			found = true
-			if enabled {
-				// Already present — keep it.
-				entries = append(entries, trimmed)
-			}
-			// If !enabled: skip (i.e. remove) this entry.
-		} else {
-			entries = append(entries, trimmed)
-		}
-	}
-
-	if enabled && !found {
-		// Container not in the list — append it.
-		entries = append(entries, containerName)
-	}
-
-	if !enabled && !found {
-		// Already absent — nothing to do.
-		logger.Info("Docker: autostart: %s was not in the list (no change)", containerName)
-	}
-
-	// Build file content: one name per line, trailing newline.
-	content := strings.Join(entries, "\n")
-	if len(entries) > 0 {
-		content += "\n"
-	}
-
-	// Atomic write: write to a temp file in the same directory, then rename.
-	dir := "."
-	if idx := strings.LastIndex(path, "/"); idx >= 0 {
-		dir = path[:idx]
-	}
-	tmp, err := os.CreateTemp(dir, ".autostart-tmp-*")
-	if err != nil {
-		return fmt.Errorf("failed to create temp file for autostart write: %w", err)
-	}
-	tmpName := tmp.Name()
-
-	if _, err := tmp.WriteString(content); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("failed to write autostart temp file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("failed to close autostart temp file: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("failed to rename autostart temp file to %s: %w", path, err)
-	}
-
-	action := "added to"
-	if !enabled {
-		action = "removed from"
-	}
-	logger.Info("Docker: %s autostart list (%s)", containerName, action)
-	return nil
+	return dc.SetAutostartWithWait(context.Background(), containerID, enabled, nil)
 }
 
 // Close closes the Docker client connection.
@@ -397,7 +270,8 @@ func (dc *DockerController) ContainerLogs(containerRef string, tail int, since s
 
 	// Strip Docker multiplexed stream headers (8 bytes per frame).
 	// Each frame: [stream_type(1)][0][0][0][size(4)][payload(size)]
-	logContent := stripDockerStreamHeaders(rawBytes)
+	tty := containerInfo.Config != nil && containerInfo.Config.Tty
+	logContent := decodeDockerLogs(rawBytes, tty, timestamps)
 
 	lineCount := 0
 	for _, b := range logContent {
@@ -419,10 +293,57 @@ func (dc *DockerController) ContainerLogs(containerRef string, tail int, since s
 	return result, nil
 }
 
+// dockerPartialLineBytes is the length above which Docker splits a container line
+// into partial messages, each with its own timestamp.
+const dockerPartialLineBytes = 16 * 1024
+
+// decodeDockerLogs returns the text of a log response. With timestamps, those
+// that Docker repeats inside a long line are removed.
+func decodeDockerLogs(raw []byte, tty, timestamps bool) string {
+	if !tty {
+		return stripDockerStreamHeaders(raw, timestamps)
+	}
+	if !timestamps {
+		return string(raw)
+	}
+	var result strings.Builder
+	for line := range strings.Lines(string(raw)) {
+		if ts, _, ok := strings.Cut(line, " "); ok && isDockerTimestamp(ts) {
+			line = StripRepeatedTTYTimestamps(ts, line)
+		}
+		result.WriteString(line)
+	}
+	return result.String()
+}
+
+func isDockerTimestamp(s string) bool {
+	_, err := time.Parse(time.RFC3339Nano, s)
+	return err == nil
+}
+
+// StripRepeatedTTYTimestamps removes the timestamp Docker repeats before each
+// partial message of a long line. A TTY stream has no frames, so only an exact
+// copy of the line's own timestamp at least one full partial message after the
+// previous one is removed.
+func StripRepeatedTTYTimestamps(ts, line string) string {
+	prefix := ts + " "
+	for from := dockerPartialLineBytes; ts != "" && from < len(line); from += dockerPartialLineBytes {
+		i := strings.Index(line[from:], prefix)
+		if i < 0 {
+			break
+		}
+		from += i
+		line = line[:from] + line[from+len(prefix):]
+	}
+	return line
+}
+
 // stripDockerStreamHeaders removes Docker multiplexed stream headers from raw log output.
 // Docker stream format: [type(1)][0(3)][size(4 big-endian)][payload(size)]
-func stripDockerStreamHeaders(raw []byte) string {
+// With timestamps, a frame that continues an unfinished line loses its timestamp.
+func stripDockerStreamHeaders(raw []byte, timestamps bool) string {
 	var result strings.Builder
+	var unfinished [3]bool // by stream type
 	i := 0
 	for i < len(raw) {
 		// Need at least 8 bytes for header
@@ -445,8 +366,17 @@ func stripDockerStreamHeaders(raw []byte) string {
 
 		// Read payload
 		end := min(i+size, len(raw))
-		result.Write(raw[i:end])
+		payload := raw[i:end]
 		i = end
+		if timestamps && unfinished[streamType] {
+			if ts, rest, ok := bytes.Cut(payload, []byte(" ")); ok && isDockerTimestamp(string(ts)) {
+				payload = rest
+			}
+		}
+		if len(payload) > 0 {
+			unfinished[streamType] = payload[len(payload)-1] != '\n'
+		}
+		result.Write(payload)
 	}
 	return result.String()
 }
@@ -648,12 +578,18 @@ func (dc *DockerController) GetContainerSize(containerRef string) (*dto.Containe
 		sizeRootFs = *containerInfo.SizeRootFs
 	}
 
+	var sizeLog *int64
+	if isLocalDockerDaemon(dc.client.DaemonHost()) {
+		sizeLog = containerLogSizeBytes(containerInfo.LogPath)
+	}
+
 	return &dto.ContainerSizeInfo{
 		ContainerID:   shortID(containerInfo.ID),
 		ContainerName: containerName,
 		SizeRw:        sizeRw,
 		SizeRootFs:    sizeRootFs,
 		ImageSize:     imageSize,
+		SizeLog:       sizeLog,
 		SizeDisplay:   formatBytes(sizeRootFs),
 		Timestamp:     time.Now(),
 	}, nil

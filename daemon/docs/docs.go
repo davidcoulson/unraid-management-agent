@@ -946,6 +946,191 @@ const docTemplate = `{
                 }
             }
         },
+        "/array/slots/{slot}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Assign a physical drive from live devs.ini to a canonical Data or Parity array slot (e.g. disk1, parity, parity2) via emhttpd while the array is STOPPED. Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES is enabled.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Array"
+                ],
+                "summary": "Assign an assignable disk to an array slot",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Canonical Unraid array slot name (e.g. disk1, parity, parity2)",
+                        "name": "slot",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Array slot assignment payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.ArraySlotAssignRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Verified array slot assignment",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ArraySlotAssignmentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request payload, slot name, or disk_id not present in live devs.ini",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Verified bearer API token required or read-only mode active",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Canonical array slot not found in disks.ini",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Array is not STOPPED, slot is non-array (Flash/Boot/Cache), slot is occupied without force=true, Parity slot requires allow_parity=true, or a parity disk would be smaller than a data disk",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "413": {
+                        "description": "Request body too large",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "emhttpd rejected or failed to confirm slot assignment",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "var.ini, disks.ini, devs.ini, or emhttpd socket unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Clear a canonical Data or Parity array slot (e.g. disk1, parity, parity2) via emhttpd while the array is STOPPED. Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES is enabled.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Array"
+                ],
+                "summary": "Unassign a disk from an array slot",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Canonical Unraid array slot name (e.g. disk1, parity, parity2)",
+                        "name": "slot",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Optional unassign options (allow_parity required for Parity slots)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ArraySlotUnassignRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Verified cleared array slot",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ArraySlotAssignmentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request payload or slot name",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Verified bearer API token required or read-only mode active",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Canonical array slot not found in disks.ini",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Array is not STOPPED, slot is non-array (Flash/Boot/Cache), or Parity slot requires allow_parity=true",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "413": {
+                        "description": "Request body too large",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "emhttpd rejected or failed to confirm slot unassignment",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "var.ini, disks.ini, or emhttpd socket unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/array/start": {
             "post": {
                 "description": "Start the Unraid array",
@@ -991,6 +1176,229 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Failed to stop array",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/me": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the effective authorization principal (ID, name, role, optional operator domains, and legacy flag) for the presented bearer token. Requires authentication; returns 401 Unauthorized when unauthenticated.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Get current authenticated principal",
+                "responses": {
+                    "200": {
+                        "description": "Authenticated principal information",
+                        "schema": {
+                            "$ref": "#/definitions/dto.AuthMeResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/tokens": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Lists metadata for all managed API tokens along with whether the legacy API_TOKEN is configured. Never returns plaintext secrets or SHA-256 hashes. Requires an admin bearer token.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "List managed API tokens",
+                "responses": {
+                    "200": {
+                        "description": "Managed API token metadata list",
+                        "schema": {
+                            "$ref": "#/definitions/dto.TokenListResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Admin bearer API token required",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Token store not initialized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creates a new SHA-256 hashed managed API token with a role (read_only, operator, or admin), optional operator domain allowlist, and optional future expiration timestamp. Returns the plaintext uma_ token secret exactly once with 201 Created. Requires an admin bearer token.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Create a scoped API token",
+                "parameters": [
+                    {
+                        "description": "Scoped token specification",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.CreateTokenRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created token with one-time plaintext secret",
+                        "schema": {
+                            "$ref": "#/definitions/dto.CreateTokenResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid token request",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Admin bearer API token required",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "413": {
+                        "description": "Request body too large",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to persist API token",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Token store not initialized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/tokens/{id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Revokes a managed API token by ID. Returns 404 Not Found if the token ID is unknown and 409 Conflict if revoking it would remove the last active non-expired admin token while no legacy API_TOKEN is configured. Requires an admin bearer token.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Authentication"
+                ],
+                "summary": "Revoke a managed API token",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Managed API token ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Token revoked successfully",
+                        "schema": {
+                            "$ref": "#/definitions/dto.RevokeTokenResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid token ID",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Admin bearer API token required",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Token not found",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Cannot revoke the last active admin token without legacy API_TOKEN",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to persist token revocation",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Token store not initialized",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
@@ -1694,6 +2102,44 @@ const docTemplate = `{
                 }
             }
         },
+        "/disks/assignable": {
+            "get": {
+                "description": "Read Unraid's native devs.ini to list unassigned physical drives eligible for array or pool slot assignment, enriched with kernel-only lsblk metadata without waking standby disks",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Disks"
+                ],
+                "summary": "List assignable disks",
+                "responses": {
+                    "200": {
+                        "description": "List of assignable disks",
+                        "schema": {
+                            "$ref": "#/definitions/dto.AssignableDiskList"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error reading assignable disks",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Assignable disks source (devs.ini) unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/disks/{id}": {
             "get": {
                 "description": "Read information about a specific disk by ID, device name, or name",
@@ -1834,6 +2280,58 @@ const docTemplate = `{
                 }
             }
         },
+        "/docker/autostart": {
+            "put": {
+                "description": "Atomically validate and write Unraid's Docker autostart file (/var/lib/docker/unraid-autostart) in the exact requested order with optional per-container wait delays (0..3600s; an omitted wait_seconds preserves the existing delay). The list replaces the whole autostart configuration: containers it does not name stop autostarting and are returned in removed. Removes the autostart file cleanly when zero entries have auto_start=true. Does not modify WebGUI userprefs.cfg.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Docker"
+                ],
+                "summary": "Configure Docker autostart order and wait delays",
+                "parameters": [
+                    {
+                        "description": "Ordered list of container autostart entries",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.DockerAutostartOrderRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Autostart order updated (data contains DockerAutostartOrderResult)",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body, empty/invalid/duplicate container ref, or wait_seconds out of range",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "One or more containers not found",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to update autostart order",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/docker/networks": {
             "get": {
                 "description": "Serves the cached Docker network list. Returns an empty list when no cache is available yet.",
@@ -1902,6 +2400,64 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal error",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/docker/update": {
+            "post": {
+                "description": "Validate 1-100 container references up front, deduplicate repeated entries while preserving order, clear HTTP read/write deadlines for long image pulls, and sequentially update each container with continue-on-error semantics. Triggers one coalesced Docker and update-status refresh at completion.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Docker"
+                ],
+                "summary": "Update a selected subset of containers",
+                "parameters": [
+                    {
+                        "description": "Selected containers to update and optional force flag",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.ContainerBatchUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Selective batch update results",
+                        "schema": {
+                            "$ref": "#/definitions/dto.ContainerBulkUpdateResult"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid JSON body, empty or \u003e100 container list, or invalid container reference",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Write access disabled by network write lock",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to update containers",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
@@ -2024,7 +2580,7 @@ const docTemplate = `{
         },
         "/docker/{id}/autostart": {
             "post": {
-                "description": "Enable or disable autostart for a Docker container. Uses the Unraid autostart file (/var/lib/docker/unraid-autostart). The change persists across reboots.",
+                "description": "Enable or disable autostart for a Docker container with an optional post-start wait delay (0..3600s). Uses the Unraid autostart file (/var/lib/docker/unraid-autostart). When enabled=true and wait_seconds is omitted, preserves any existing wait delay; passing wait_seconds=0 clears it.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2044,7 +2600,7 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "Enabled flag",
+                        "description": "Enabled flag and optional wait_seconds (0..3600)",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -2061,7 +2617,13 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid container ID or request body",
+                        "description": "Invalid container reference, request body, or wait_seconds out of range",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Container not found",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
@@ -2246,6 +2808,86 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Failed to get logs",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/docker/{id}/logs/stream": {
+            "get": {
+                "description": "Streams an initial tail (?lines=0..500, default 50) followed by live stdout/stderr (or TTY) log lines from a Docker container over Server-Sent Events (text/event-stream). Supports optional ?since= and ?timestamps=true query parameters, emits periodic heartbeat keepalives, truncates lines exceeding 64 KiB (truncated: true), and emits event: eof when the container log stream ends.",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "Docker"
+                ],
+                "summary": "Stream Docker container logs live via SSE",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Container ID or name",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "maximum": 500,
+                        "minimum": 0,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Number of initial tail lines (0-500, default 50)",
+                        "name": "lines",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only logs since this timestamp (RFC3339/RFC3339Nano or non-negative Unix seconds)",
+                        "name": "since",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Parse and include RFC3339Nano timestamps on each log event (true or false)",
+                        "name": "timestamps",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Server-Sent Events stream (event: log, heartbeat, eof, error)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid container reference or query parameter",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Container not found",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Maximum concurrent SSE log streams reached",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to open Docker container log stream",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
@@ -3213,6 +3855,120 @@ const docTemplate = `{
                 }
             }
         },
+        "/hardware/pci": {
+            "get": {
+                "description": "Read host PCI devices directly from sysfs including IOMMU group, active kernel driver, live VFIO binding state, and Unraid vfio-pci.cfg configuration, optionally enriched with lspci friendly names",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Hardware"
+                ],
+                "summary": "List host PCI devices",
+                "parameters": [
+                    {
+                        "type": "boolean",
+                        "description": "When true, return only VFIO-bound or VFIO-configured PCI devices",
+                        "name": "vfio_only",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "List of host PCI devices",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PCIDeviceList"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid vfio_only query parameter",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "408": {
+                        "description": "Request canceled",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error reading PCI devices",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "PCI sysfs inventory source unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "504": {
+                        "description": "Request timed out",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/hardware/usb": {
+            "get": {
+                "description": "Read attached host USB devices directly from sysfs (excluding interface sub-entries and omitting USB serial numbers for privacy), optionally enriched with lsusb descriptions",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Hardware"
+                ],
+                "summary": "List host USB devices",
+                "responses": {
+                    "200": {
+                        "description": "List of attached host USB devices",
+                        "schema": {
+                            "$ref": "#/definitions/dto.USBDeviceList"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "408": {
+                        "description": "Request canceled",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error reading USB devices",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "USB sysfs inventory source unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "504": {
+                        "description": "Request timed out",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "description": "Check if the API server is running and healthy",
@@ -3619,6 +4375,74 @@ const docTemplate = `{
                 }
             }
         },
+        "/logs/{filename}/stream": {
+            "get": {
+                "description": "Streams an initial tail (?lines=0..500, default 50) followed by live appended lines from an allowlisted Unraid system or plugin log file over Server-Sent Events (text/event-stream). Emits periodic heartbeat keepalives, truncates lines exceeding 64 KiB (truncated: true), and detects file truncation or rename rotation (emitting event: rotated).",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "Logs"
+                ],
+                "summary": "Stream a system log file live via SSE",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Log filename from the known-logs allowlist",
+                        "name": "filename",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "maximum": 500,
+                        "minimum": 0,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Number of initial tail lines (0-500, default 50)",
+                        "name": "lines",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Server-Sent Events stream (event: log, heartbeat, rotated, error)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid filename, query parameter, or non-regular file",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Log file not found",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "429": {
+                        "description": "Maximum concurrent SSE log streams reached",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to open log file",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/mcp/tool-policy": {
             "get": {
                 "description": "Get the catalog of MCP tools and their configured/effective access policies",
@@ -3807,6 +4631,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/dto.Response"
                         }
                     },
+                    "403": {
+                        "description": "Command topics require the admin role",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
                     "500": {
                         "description": "Failed to publish",
                         "schema": {
@@ -3962,7 +4792,7 @@ const docTemplate = `{
         },
         "/notifications": {
             "get": {
-                "description": "Read all notifications with overview counts, optionally filtered by importance",
+                "description": "Read all notifications with overview counts, optionally filtered by importance (\"normal\" and \"info\" are normalized equivalently)",
                 "produces": [
                     "application/json"
                 ],
@@ -3973,7 +4803,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Filter by importance level (alert, warning, normal)",
+                        "description": "Filter by importance level (alert, warning, info, normal)",
                         "name": "importance",
                         "in": "query"
                     }
@@ -3988,7 +4818,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "Create a new system notification",
+                "description": "Create a new system notification, optionally deduplicating against live unread notifications when if_unique is true",
                 "consumes": [
                     "application/json"
                 ],
@@ -4006,53 +4836,48 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "description": {
-                                    "type": "string"
-                                },
-                                "importance": {
-                                    "type": "string"
-                                },
-                                "link": {
-                                    "type": "string"
-                                },
-                                "subject": {
-                                    "type": "string"
-                                },
-                                "title": {
-                                    "type": "string"
-                                }
-                            }
+                            "$ref": "#/definitions/dto.NotificationCreateRequest"
                         }
                     }
                 ],
                 "responses": {
+                    "200": {
+                        "description": "Duplicate unread notification suppressed (if_unique=true)",
+                        "schema": {
+                            "$ref": "#/definitions/dto.NotificationCreateResponse"
+                        }
+                    },
                     "201": {
                         "description": "Notification created",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/dto.NotificationCreateResponse"
                         }
                     },
                     "400": {
                         "description": "Invalid request",
                         "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network write lock active",
+                        "schema": {
                             "type": "object",
                             "additionalProperties": {
                                 "type": "string"
                             }
                         }
                     },
+                    "413": {
+                        "description": "Request body too large",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
                     "500": {
                         "description": "Failed to create notification",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/dto.Response"
                         }
                     }
                 }
@@ -4077,21 +4902,25 @@ const docTemplate = `{
                         }
                     }
                 }
-            }
-        },
-        "/notifications/archive/all": {
-            "post": {
-                "description": "Archive all unread notifications",
+            },
+            "delete": {
+                "description": "Delete all archived .notify files while preserving the archive directory, subdirectories, and non-.notify files",
                 "produces": [
                     "application/json"
                 ],
                 "tags": [
                     "Notifications"
                 ],
-                "summary": "Archive all notifications",
+                "summary": "Purge archived notifications",
                 "responses": {
                     "200": {
-                        "description": "All notifications archived",
+                        "description": "Archived notifications purged",
+                        "schema": {
+                            "$ref": "#/definitions/dto.NotificationBulkResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Network write lock active",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -4100,12 +4929,130 @@ const docTemplate = `{
                         }
                     },
                     "500": {
-                        "description": "Failed to archive",
+                        "description": "Failed to purge archived notifications",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/notifications/archive/all": {
+            "post": {
+                "description": "Archive all unread notifications, optionally filtered by importance (\"normal\" and \"info\" are normalized equivalently)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Archive all notifications",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Filter by importance level (alert, warning, info, normal)",
+                        "name": "importance",
+                        "in": "query"
+                    },
+                    {
+                        "description": "Optional importance filter",
+                        "name": "filter",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/dto.NotificationBulkFilterRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "All matching notifications archived",
+                        "schema": {
+                            "$ref": "#/definitions/dto.NotificationBulkResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid or conflicting importance filter",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network write lock active",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to archive notifications",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/notifications/archive/batch": {
+            "post": {
+                "description": "Validate all notification IDs upfront (1-200 items), deduplicate preserving order, and archive each unread notification continue-on-error",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Archive a batch of notifications",
+                "parameters": [
+                    {
+                        "description": "Notification IDs to archive",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.NotificationBatchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Batch archive results",
+                        "schema": {
+                            "$ref": "#/definitions/dto.NotificationBatchResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request or invalid notification ID",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network write lock active",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "413": {
+                        "description": "Request body too large",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to archive notification batch",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
                         }
                     }
                 }
@@ -4131,6 +5078,127 @@ const docTemplate = `{
                 }
             }
         },
+        "/notifications/unarchive/all": {
+            "post": {
+                "description": "Unarchive all archived notifications, optionally filtered by importance, skipping creation-time archive copies whose ID still exists in unread",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Unarchive all notifications",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Filter by importance level (alert, warning, info, normal)",
+                        "name": "importance",
+                        "in": "query"
+                    },
+                    {
+                        "description": "Optional importance filter",
+                        "name": "filter",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/dto.NotificationBulkFilterRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "All matching archived notifications processed",
+                        "schema": {
+                            "$ref": "#/definitions/dto.NotificationBulkResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid or conflicting importance filter",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network write lock active",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to unarchive notifications",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/notifications/unarchive/batch": {
+            "post": {
+                "description": "Validate all notification IDs upfront (1-200 items), deduplicate preserving order, and unarchive each archived notification continue-on-error without overwriting existing unread files",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Unarchive a batch of notifications",
+                "parameters": [
+                    {
+                        "description": "Notification IDs to unarchive",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.NotificationBatchRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Batch unarchive results",
+                        "schema": {
+                            "$ref": "#/definitions/dto.NotificationBatchResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request or invalid notification ID",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network write lock active",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "413": {
+                        "description": "Request body too large",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to unarchive notification batch",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/notifications/unread": {
             "get": {
                 "description": "Read only unread notifications",
@@ -4147,6 +5215,40 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/notifications/warnings-and-alerts": {
+            "get": {
+                "description": "Read deduplicated unread warning and alert notifications ordered newest-first",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Notifications"
+                ],
+                "summary": "Get deduplicated unread warnings and alerts",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Maximum notifications to return (1-200, default 50)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Deduplicated unread warnings and alerts",
+                        "schema": {
+                            "$ref": "#/definitions/dto.WarningsAndAlertsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid limit parameter",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
                         }
                     }
                 }
@@ -4181,10 +5283,7 @@ const docTemplate = `{
                     "404": {
                         "description": "Notification not found",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/dto.Response"
                         }
                     }
                 }
@@ -4223,13 +5322,25 @@ const docTemplate = `{
                             }
                         }
                     },
-                    "500": {
-                        "description": "Failed to delete",
+                    "400": {
+                        "description": "Invalid notification ID",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network write lock active",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to delete",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
                         }
                     }
                 }
@@ -4264,13 +5375,25 @@ const docTemplate = `{
                             }
                         }
                     },
-                    "500": {
-                        "description": "Failed to archive",
+                    "400": {
+                        "description": "Invalid notification ID",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network write lock active",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to archive",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
                         }
                     }
                 }
@@ -4305,13 +5428,31 @@ const docTemplate = `{
                             }
                         }
                     },
-                    "500": {
-                        "description": "Failed to unarchive",
+                    "400": {
+                        "description": "Invalid notification ID",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network write lock active",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    },
+                    "409": {
+                        "description": "Unread notification already exists",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to unarchive",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
                         }
                     }
                 }
@@ -4403,6 +5544,231 @@ const docTemplate = `{
                 }
             }
         },
+        "/plugins/install": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Validate an HTTPS .plg URL and start an asynchronous plugin installation. Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES is enabled.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Plugins"
+                ],
+                "summary": "Install an Unraid .plg plugin",
+                "parameters": [
+                    {
+                        "description": "Plugin install request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginInstallRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Plugin install operation started",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationAccepted"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request or .plg URL",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Verified bearer API token required",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Read-only mode or network write lock active",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Plugin already installed, protected, or another operation is running",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/plugins/operations": {
+            "get": {
+                "description": "Return active and recently completed in-memory plugin lifecycle operations (newest first).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Plugins"
+                ],
+                "summary": "List plugin lifecycle operations",
+                "responses": {
+                    "200": {
+                        "description": "Tracked plugin operations",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationList"
+                        }
+                    }
+                }
+            }
+        },
+        "/plugins/operations/{id}": {
+            "get": {
+                "description": "Return status, timestamps, bounded output lines, and any batch results for one tracked plugin operation.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Plugins"
+                ],
+                "summary": "Get a plugin lifecycle operation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Plugin operation ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Plugin operation details",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperation"
+                        }
+                    },
+                    "404": {
+                        "description": "Operation not found or expired",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/plugins/operations/{id}/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Cancel an active plugin operation and terminate its child process group. A removal can only be cancelled while it is queued; once it is running the request returns 409 Conflict. Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES is enabled.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Plugins"
+                ],
+                "summary": "Cancel a running plugin lifecycle operation",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Plugin operation ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Cancellation requested",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperation"
+                        }
+                    },
+                    "401": {
+                        "description": "Verified bearer API token required",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Read-only mode or network write lock active",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Operation not found or expired",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Operation is not running or is a removal already in progress",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/plugins/update-all": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Inspect installed plugins and sequentially update all plugins with update_available status in one tracked asynchronous operation, automatically skipping protected plugins, incompatible updates, and validation-failed candidates. Returns 200 OK without starting an operation when zero plugins are eligible. Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES is enabled.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Plugins"
+                ],
+                "summary": "Update all eligible Unraid plugins",
+                "responses": {
+                    "200": {
+                        "description": "No eligible plugin updates available",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginUpdateAllResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "Batch plugin update operation started",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationAccepted"
+                        }
+                    },
+                    "401": {
+                        "description": "Verified bearer API token required",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Read-only mode or network write lock active",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Another plugin operation is already in progress",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/plugins/updates/refresh": {
             "post": {
                 "description": "Runs an immediate plugin update check and publishes the result.",
@@ -4424,6 +5790,145 @@ const docTemplate = `{
                         "description": "Check failed",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/plugins/{name}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Resolve an installed user plugin by manifest name, runtime .plg symlink filename, or stem and start an asynchronous removal, which cannot be cancelled once it is running. Protected plugins return 409 Conflict directing the operator to Unraid's Plugin Manager. Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES is enabled.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Plugins"
+                ],
+                "summary": "Remove an installed Unraid .plg plugin",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Installed plugin manifest name, .plg filename, or stem",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Plugin removal operation started",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationAccepted"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid plugin name",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Verified bearer API token required",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Read-only mode or network write lock active",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Installed plugin not found",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Protected plugin or another operation is running",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/plugins/{name}/update": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Resolve an installed user plugin by manifest name, runtime .plg symlink filename, or stem and start an asynchronous update. Runs a plugin check first when no newer version is cached; a plugin that is already up to date finishes as succeeded. Protected plugins and plugins with update_incompatible status return 409 Conflict; plugins with validation_failed status return 409 Conflict unless force is true. Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES is enabled.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Plugins"
+                ],
+                "summary": "Update an installed Unraid .plg plugin",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Installed plugin manifest name, .plg filename, or stem",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Optional plugin update options",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Plugin update operation started",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationAccepted"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid plugin name or malformed JSON body",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Verified bearer API token required",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Read-only mode or network write lock active",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Installed plugin not found",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Protected plugin, blocked update status, or another operation is running",
+                        "schema": {
+                            "$ref": "#/definitions/dto.PluginOperationErrorResponse"
                         }
                     }
                 }
@@ -4810,6 +6315,105 @@ const docTemplate = `{
                 }
             }
         },
+        "/settings/ssh": {
+            "get": {
+                "description": "Read persistent SSH enabled state, configured port, and live sshd daemon status from runtime state with boot config fallback",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Configuration"
+                ],
+                "summary": "Get persistent SSH configuration",
+                "responses": {
+                    "200": {
+                        "description": "Persistent SSH configuration and sshd status",
+                        "schema": {
+                            "$ref": "#/definitions/dto.SSHSettings"
+                        }
+                    },
+                    "503": {
+                        "description": "SSH configuration unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Apply a partial persistent update to SSH enabled state or listening port via emhttpd while preserving Management Access settings",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Configuration"
+                ],
+                "summary": "Update persistent SSH configuration",
+                "parameters": [
+                    {
+                        "description": "Partial SSH configuration update payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.SSHSettingsUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Updated SSH configuration and sshd status",
+                        "schema": {
+                            "$ref": "#/definitions/dto.SSHSettings"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request payload",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network writes locked",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "SSH port collides with active Management Access or Management Agent port",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "emhttpd rejected or failed to confirm update",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "emhttpd or Management Access runtime baseline unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/settings/system": {
             "get": {
                 "description": "Read Unraid system settings",
@@ -4873,6 +6477,224 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Failed to update",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/settings/time": {
+            "get": {
+                "description": "Read current UTC time, configured Unraid timezone, NTP enabled/running state, and four positional NTP server slots",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Configuration"
+                ],
+                "summary": "Get system time and NTP configuration",
+                "responses": {
+                    "200": {
+                        "description": "System time and NTP settings",
+                        "schema": {
+                            "$ref": "#/definitions/dto.SystemTime"
+                        }
+                    },
+                    "503": {
+                        "description": "System time state unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Apply a partial persistent update to timezone, NTP synchronization, NTP server slots, or manual date/time via emhttpd",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Configuration"
+                ],
+                "summary": "Update persistent system time and NTP configuration",
+                "parameters": [
+                    {
+                        "description": "Partial system time update payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.SystemTimeUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Updated system time and NTP settings",
+                        "schema": {
+                            "$ref": "#/definitions/dto.SystemTime"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request payload",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network writes locked",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "502": {
+                        "description": "emhttpd rejected or failed to confirm update",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "emhttpd or runtime state unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/settings/timezones": {
+            "get": {
+                "description": "Parse Unraid's system timezone table into IANA identifiers and display labels",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Configuration"
+                ],
+                "summary": "List selectable Unraid timezones",
+                "responses": {
+                    "200": {
+                        "description": "Selectable Unraid timezones",
+                        "schema": {
+                            "$ref": "#/definitions/dto.TimezoneList"
+                        }
+                    },
+                    "503": {
+                        "description": "Timezone table unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/settings/ups": {
+            "get": {
+                "description": "Read Unraid's built-in apcupsd UPS configuration by merging dynamix.apcupsd.cfg, apcupsd.conf, Unraid defaults, and live daemon status",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Configuration"
+                ],
+                "summary": "Get built-in apcupsd UPS configuration",
+                "responses": {
+                    "200": {
+                        "description": "Built-in apcupsd UPS configuration and live status",
+                        "schema": {
+                            "$ref": "#/definitions/dto.UPSConfig"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error reading UPS configuration",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "apcupsd configuration unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Apply a partial persistent update to Unraid's built-in apcupsd configuration (apcupsd.conf, dynamix.apcupsd.cfg, rc.6 killpower hook, and rc.apcupsd service) with automatic transactional rollback on failure",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Configuration"
+                ],
+                "summary": "Update built-in apcupsd UPS configuration",
+                "parameters": [
+                    {
+                        "description": "Partial apcupsd UPS configuration update payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.UPSConfigUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Updated apcupsd UPS configuration and live status",
+                        "schema": {
+                            "$ref": "#/definitions/dto.UPSConfig"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request payload or validation failure",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Network writes locked",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to apply configuration (includes rollback outcome)",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "apcupsd configuration or init script unavailable",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
@@ -5061,6 +6883,50 @@ const docTemplate = `{
                 }
             }
         },
+        "/system/boot": {
+            "get": {
+                "description": "Read current boot device details, Unraid 7.3+ internal-boot eligibility flags from var.ini, flash-with-internal-boot-setup detection, and non-USB assignable candidate drive warnings. Strictly read-only and degrades gracefully on older Unraid releases.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "summary": "Get system boot and internal-boot eligibility info",
+                "responses": {
+                    "200": {
+                        "description": "System boot and internal-boot eligibility information",
+                        "schema": {
+                            "$ref": "#/definitions/dto.SystemBootInfo"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "408": {
+                        "description": "Request canceled",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal error reading system boot information",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "504": {
+                        "description": "Request timed out",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/system/flash": {
             "get": {
                 "description": "Read health information for the USB flash boot drive",
@@ -5080,6 +6946,163 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Failed to get flash health",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/system/flash/backup": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Streams a freshly built pure-Go ZIP archive of /boot directly to the authenticated caller without staging temporary files in RAM or on disk. Excludes Unraid's native top-level skip list (prev, previous, System Volume Information, macOS/Trash metadata, and stray *-boot-backup-*.zip files) and skips symlinks and non-regular files. Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES is enabled; allowed in read-only mode when bearer-authenticated.",
+                "produces": [
+                    "application/zip"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "summary": "Stream a ZIP backup of the Unraid USB flash drive",
+                "parameters": [
+                    {
+                        "maximum": 9,
+                        "minimum": 0,
+                        "type": "integer",
+                        "default": 6,
+                        "description": "ZIP compression level (0 = store, 1-9 = deflate, default 6)",
+                        "name": "level",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "ZIP archive of /boot (binary stream)",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid compression level query parameter",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Verified bearer API token required",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Another flash backup is already in progress",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to stream flash backup archive",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Unraid /boot directory is missing or unreadable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creates a pure-Go ZIP archive of /boot and atomically saves it with 0600 permissions inside a validated existing directory strictly under /mnt/. Verifies available destination space is at least 1.5x the included /boot size before writing and returns archive metadata with SHA-256 digest. Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES is enabled and is disabled in read-only mode.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "System"
+                ],
+                "summary": "Atomically save a ZIP backup of the Unraid USB flash drive locally",
+                "parameters": [
+                    {
+                        "description": "Flash backup destination and optional compression level",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.FlashBackupRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Saved flash backup archive metadata",
+                        "schema": {
+                            "$ref": "#/definitions/dto.FlashBackupResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request payload, destination_dir, or compression_level",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Verified bearer API token required or read-only mode active",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "409": {
+                        "description": "Another flash backup is already in progress",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "413": {
+                        "description": "Request body too large",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Failed to create flash backup archive",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "503": {
+                        "description": "Unraid /boot directory is missing or unreadable",
+                        "schema": {
+                            "$ref": "#/definitions/dto.Response"
+                        }
+                    },
+                    "507": {
+                        "description": "Insufficient storage space at destination directory",
                         "schema": {
                             "$ref": "#/definitions/dto.Response"
                         }
@@ -7058,6 +9081,15 @@ const docTemplate = `{
                 "answer": {
                     "type": "string"
                 },
+                "auth_domains": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "auth_role": {
+                    "type": "string"
+                },
                 "ended_at": {
                     "type": "string"
                 },
@@ -7302,6 +9334,60 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.ArraySlotAssignRequest": {
+            "type": "object",
+            "properties": {
+                "allow_parity": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "disk_id": {
+                    "type": "string",
+                    "example": "WDC_WD120EFBX-68B0EN0_WD-ABC123"
+                },
+                "force": {
+                    "type": "boolean",
+                    "example": false
+                }
+            }
+        },
+        "dto.ArraySlotAssignmentResponse": {
+            "type": "object",
+            "properties": {
+                "device": {
+                    "type": "string",
+                    "example": "sde"
+                },
+                "disk_id": {
+                    "type": "string",
+                    "example": "WDC_WD120EFBX-68B0EN0_WD-ABC123"
+                },
+                "idx": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "role": {
+                    "type": "string",
+                    "example": "data"
+                },
+                "slot": {
+                    "type": "string",
+                    "example": "disk1"
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.ArraySlotUnassignRequest": {
+            "type": "object",
+            "properties": {
+                "allow_parity": {
+                    "type": "boolean",
+                    "example": false
+                }
+            }
+        },
         "dto.ArrayStatus": {
             "type": "object",
             "properties": {
@@ -7314,17 +9400,45 @@ const docTemplate = `{
                     "type": "integer",
                     "example": 54975581388800
                 },
+                "fs_state": {
+                    "type": "string",
+                    "example": "Started"
+                },
                 "num_data_disks": {
                     "type": "integer",
                     "example": 8
+                },
+                "num_disabled_disks": {
+                    "type": "integer",
+                    "example": 0
                 },
                 "num_disks": {
                     "type": "integer",
                     "example": 10
                 },
+                "num_invalid_disks": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "num_missing_disks": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "num_mounted_disks": {
+                    "type": "integer",
+                    "example": 8
+                },
+                "num_new_disks": {
+                    "type": "integer",
+                    "example": 0
+                },
                 "num_parity_disks": {
                     "type": "integer",
                     "example": 2
+                },
+                "num_unmountable_disks": {
+                    "type": "integer",
+                    "example": 0
                 },
                 "parity_check_progress": {
                     "type": "number",
@@ -7360,6 +9474,94 @@ const docTemplate = `{
                 "used_percent": {
                     "type": "number",
                     "example": 45.5
+                }
+            }
+        },
+        "dto.AssignableDisk": {
+            "type": "object",
+            "properties": {
+                "bytes_per_sector": {
+                    "type": "integer",
+                    "example": 512
+                },
+                "device": {
+                    "type": "string",
+                    "example": "sde"
+                },
+                "firmware_revision": {
+                    "type": "string",
+                    "example": "83.00A83"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "WDC_WD120EFBX-68B0EN0_WD-WMC4N0123456"
+                },
+                "interface_type": {
+                    "type": "string",
+                    "example": "sata"
+                },
+                "model": {
+                    "type": "string",
+                    "example": "WDC WD120EFBX-68B0EN0"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "dev1"
+                },
+                "partitions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.DiskPartition"
+                    }
+                },
+                "serial_number": {
+                    "type": "string",
+                    "example": "WD-WMC4N0123456"
+                },
+                "size_bytes": {
+                    "type": "integer",
+                    "example": 12000138625024
+                }
+            }
+        },
+        "dto.AssignableDiskList": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "disks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.AssignableDisk"
+                    }
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.AuthMeResponse": {
+            "type": "object",
+            "properties": {
+                "domains": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "legacy": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
                 }
             }
         },
@@ -7483,6 +9685,49 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.BootCandidateDrive": {
+            "type": "object",
+            "properties": {
+                "device": {
+                    "type": "string",
+                    "example": "nvme1n1"
+                },
+                "eligible": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "id": {
+                    "type": "string",
+                    "example": "Samsung_SSD_980_PRO_2TB_S5GXNX0R999999"
+                },
+                "interface_type": {
+                    "type": "string",
+                    "example": "nvme"
+                },
+                "model": {
+                    "type": "string",
+                    "example": "Samsung SSD 980 PRO 2TB"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "dev1"
+                },
+                "serial_number": {
+                    "type": "string",
+                    "example": "S5GXNX0R999999"
+                },
+                "size_bytes": {
+                    "type": "integer",
+                    "example": 2000398934016
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "dto.BootInfo": {
             "type": "object",
             "properties": {
@@ -7510,6 +9755,47 @@ const docTemplate = `{
                     "description": "Boot partition filesystem",
                     "type": "string",
                     "example": "vfat"
+                }
+            }
+        },
+        "dto.CPUBreakdown": {
+            "type": "object",
+            "properties": {
+                "guest": {
+                    "type": "number",
+                    "example": 0
+                },
+                "idle": {
+                    "type": "number",
+                    "example": 62.5
+                },
+                "iowait": {
+                    "type": "number",
+                    "example": 2.3
+                },
+                "irq": {
+                    "type": "number",
+                    "example": 0.1
+                },
+                "nice": {
+                    "type": "number",
+                    "example": 0.2
+                },
+                "softirq": {
+                    "type": "number",
+                    "example": 1.2
+                },
+                "steal": {
+                    "type": "number",
+                    "example": 0.2
+                },
+                "system": {
+                    "type": "number",
+                    "example": 8.1
+                },
+                "user": {
+                    "type": "number",
+                    "example": 25.4
                 }
             }
         },
@@ -7643,6 +9929,27 @@ const docTemplate = `{
                 "voltage": {
                     "type": "string",
                     "example": "1.0 V"
+                }
+            }
+        },
+        "dto.CPUPackageInfo": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "name": {
+                    "type": "string",
+                    "example": "package-0"
+                },
+                "power_watts": {
+                    "type": "number",
+                    "example": 32.5
+                },
+                "temp_celsius": {
+                    "type": "number",
+                    "example": 48
                 }
             }
         },
@@ -7890,6 +10197,28 @@ const docTemplate = `{
                 "enabled": {
                     "description": "Enabled controls whether autostart is turned on (true) or off (false).",
                     "type": "boolean"
+                },
+                "wait_seconds": {
+                    "description": "WaitSeconds optionally sets the post-start wait delay in seconds (0..3600).\nWhen omitted and Enabled is true, any existing wait delay is preserved.\nPassing 0 explicitly clears the wait delay.",
+                    "type": "integer",
+                    "example": 15
+                }
+            }
+        },
+        "dto.ContainerBatchUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "containers": {
+                    "description": "Containers is the ordered list of 1..100 container IDs or names to update.\nDuplicate references are deduplicated while preserving their first-seen order.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "force": {
+                    "description": "Force recreates each requested container even if its image did not change.",
+                    "type": "boolean",
+                    "example": false
                 }
             }
         },
@@ -7922,6 +10251,19 @@ const docTemplate = `{
         "dto.ContainerDetail": {
             "type": "object",
             "properties": {
+                "auto_start": {
+                    "description": "Autostart metadata — parsed from Unraid's /var/lib/docker/unraid-autostart file (#416).",
+                    "type": "boolean",
+                    "example": true
+                },
+                "auto_start_order": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "auto_start_wait": {
+                    "type": "integer",
+                    "example": 15
+                },
                 "catalog_link": {
                     "description": "CatalogLink comes from the native Unraid user template. Omitted means unknown.",
                     "type": "string",
@@ -7990,10 +10332,18 @@ const docTemplate = `{
                     "type": "string",
                     "example": "172.17.0.2"
                 },
+                "is_orphaned": {
+                    "type": "boolean"
+                },
                 "mac_address": {
                     "description": "Container MAC (Docker 29 / Unraid 7.3 fixed-MAC support)",
                     "type": "string",
                     "example": "02:42:ac:11:00:02"
+                },
+                "managed_by": {
+                    "description": "Native DockerMan template metadata and management origin (#418).",
+                    "type": "string",
+                    "example": "dockerman"
                 },
                 "memory_display": {
                     "type": "string",
@@ -8058,6 +10408,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/dto.PortMapping"
                     }
                 },
+                "project_url": {
+                    "type": "string",
+                    "example": "https://www.plex.tv/"
+                },
+                "registry_url": {
+                    "type": "string",
+                    "example": "https://hub.docker.com/r/plexinc/pms-docker"
+                },
                 "restart_count": {
                     "type": "integer",
                     "example": 0
@@ -8065,6 +10423,10 @@ const docTemplate = `{
                 "restart_policy": {
                     "type": "string",
                     "example": "unless-stopped"
+                },
+                "shell": {
+                    "type": "string",
+                    "example": "bash"
                 },
                 "source_status": {
                     "$ref": "#/definitions/dto.SourceStatus"
@@ -8076,6 +10438,21 @@ const docTemplate = `{
                 "status": {
                     "type": "string",
                     "example": "Up 2 days"
+                },
+                "support_url": {
+                    "type": "string",
+                    "example": "https://forums.unraid.net/topic/12345"
+                },
+                "tailscale": {
+                    "$ref": "#/definitions/dto.ContainerTailscaleStatus"
+                },
+                "tailscale_enabled": {
+                    "description": "Tailscale-in-Docker telemetry — local-only status from Unraid 7.x Tailscale integration (#417).",
+                    "type": "boolean"
+                },
+                "template_path": {
+                    "type": "string",
+                    "example": "/boot/config/plugins/dockerMan/templates-user/my-plex.xml"
                 },
                 "timestamp": {
                     "type": "string"
@@ -8105,6 +10482,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/dto.VolumeMapping"
                     }
+                },
+                "web_ui_url": {
+                    "type": "string",
+                    "example": "http://192.168.1.100:32400/web"
                 }
             }
         },
@@ -8125,6 +10506,19 @@ const docTemplate = `{
         "dto.ContainerInfo": {
             "type": "object",
             "properties": {
+                "auto_start": {
+                    "description": "Autostart metadata — parsed from Unraid's /var/lib/docker/unraid-autostart file (#416).",
+                    "type": "boolean",
+                    "example": true
+                },
+                "auto_start_order": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "auto_start_wait": {
+                    "type": "integer",
+                    "example": 15
+                },
                 "compose_config_files": {
                     "type": "array",
                     "items": {
@@ -8180,10 +10574,18 @@ const docTemplate = `{
                     "type": "string",
                     "example": "172.17.0.2"
                 },
+                "is_orphaned": {
+                    "type": "boolean"
+                },
                 "mac_address": {
                     "description": "Container MAC (Docker 29 / Unraid 7.3 fixed-MAC support)",
                     "type": "string",
                     "example": "02:42:ac:11:00:02"
+                },
+                "managed_by": {
+                    "description": "Native DockerMan template metadata and management origin (#418).",
+                    "type": "string",
+                    "example": "dockerman"
                 },
                 "memory_display": {
                     "type": "string",
@@ -8248,6 +10650,14 @@ const docTemplate = `{
                         "$ref": "#/definitions/dto.PortMapping"
                     }
                 },
+                "project_url": {
+                    "type": "string",
+                    "example": "https://www.plex.tv/"
+                },
+                "registry_url": {
+                    "type": "string",
+                    "example": "https://hub.docker.com/r/plexinc/pms-docker"
+                },
                 "restart_count": {
                     "type": "integer",
                     "example": 0
@@ -8255,6 +10665,10 @@ const docTemplate = `{
                 "restart_policy": {
                     "type": "string",
                     "example": "unless-stopped"
+                },
+                "shell": {
+                    "type": "string",
+                    "example": "bash"
                 },
                 "source_status": {
                     "$ref": "#/definitions/dto.SourceStatus"
@@ -8266,6 +10680,21 @@ const docTemplate = `{
                 "status": {
                     "type": "string",
                     "example": "Up 2 days"
+                },
+                "support_url": {
+                    "type": "string",
+                    "example": "https://forums.unraid.net/topic/12345"
+                },
+                "tailscale": {
+                    "$ref": "#/definitions/dto.ContainerTailscaleStatus"
+                },
+                "tailscale_enabled": {
+                    "description": "Tailscale-in-Docker telemetry — local-only status from Unraid 7.x Tailscale integration (#417).",
+                    "type": "boolean"
+                },
+                "template_path": {
+                    "type": "string",
+                    "example": "/boot/config/plugins/dockerMan/templates-user/my-plex.xml"
                 },
                 "timestamp": {
                     "type": "string"
@@ -8295,6 +10724,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/dto.VolumeMapping"
                     }
+                },
+                "web_ui_url": {
+                    "type": "string",
+                    "example": "http://192.168.1.100:32400/web"
                 }
             }
         },
@@ -8412,6 +10845,10 @@ const docTemplate = `{
                     "type": "string",
                     "example": "1.0 GiB"
                 },
+                "size_log_bytes": {
+                    "type": "integer",
+                    "example": 1048576
+                },
                 "size_root_fs_bytes": {
                     "type": "integer",
                     "example": 1073741824
@@ -8422,6 +10859,92 @@ const docTemplate = `{
                 },
                 "timestamp": {
                     "type": "string"
+                }
+            }
+        },
+        "dto.ContainerTailscaleExitNodeStatus": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "example": "n123456CNTRL"
+                },
+                "online": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "tailscale_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "dto.ContainerTailscaleStatus": {
+            "type": "object",
+            "properties": {
+                "backend_state": {
+                    "type": "string",
+                    "example": "Running"
+                },
+                "dns_name": {
+                    "type": "string",
+                    "example": "plex.tail12345.ts.net"
+                },
+                "exit_node_status": {
+                    "$ref": "#/definitions/dto.ContainerTailscaleExitNodeStatus"
+                },
+                "hostname": {
+                    "type": "string",
+                    "example": "plex"
+                },
+                "is_exit_node": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "key_expired": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "key_expiry": {
+                    "type": "string"
+                },
+                "key_expiry_days": {
+                    "type": "integer",
+                    "example": 120
+                },
+                "needs_auth": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "online": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "primary_routes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "relay": {
+                    "type": "string",
+                    "example": "nyc"
+                },
+                "tailscale_ips": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "version": {
+                    "type": "string",
+                    "example": "1.80.3"
+                },
+                "web_ui_url": {
+                    "type": "string",
+                    "example": "https://plex.tail12345.ts.net"
                 }
             }
         },
@@ -8545,6 +11068,64 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.CreateTokenRequest": {
+            "type": "object",
+            "properties": {
+                "domains": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.CreateTokenResponse": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "domains": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "prefix": {
+                    "type": "string"
+                },
+                "revoked": {
+                    "type": "boolean"
+                },
+                "role": {
+                    "type": "string"
+                },
+                "token": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.DegradedSubsystems": {
             "type": "object",
             "properties": {
@@ -8604,6 +11185,10 @@ const docTemplate = `{
         "dto.DiskInfo": {
             "type": "object",
             "properties": {
+                "bytes_per_sector": {
+                    "type": "integer",
+                    "example": 512
+                },
                 "device": {
                     "type": "string",
                     "example": "sda"
@@ -8613,6 +11198,11 @@ const docTemplate = `{
                     "type": "string",
                     "example": "xfs"
                 },
+                "firmware_revision": {
+                    "description": "Kernel-only hardware and partition metadata (lsblk -J, zero spin-up)",
+                    "type": "string",
+                    "example": "83.00A83"
+                },
                 "free_bytes": {
                     "description": "Free comes from disks.ini fsFree (KiB converted to bytes) when present; statfs/ZFS is the fallback.",
                     "type": "integer",
@@ -8621,6 +11211,10 @@ const docTemplate = `{
                 "id": {
                     "type": "string",
                     "example": "disk1"
+                },
+                "interface_type": {
+                    "type": "string",
+                    "example": "sata"
                 },
                 "io_utilization_percent": {
                     "type": "number",
@@ -8638,6 +11232,12 @@ const docTemplate = `{
                 "name": {
                     "type": "string",
                     "example": "Disk 1"
+                },
+                "partitions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.DiskPartition"
+                    }
                 },
                 "power_cycle_count": {
                     "type": "integer",
@@ -8745,6 +11345,31 @@ const docTemplate = `{
                 "write_ops": {
                     "type": "integer",
                     "example": 50000
+                }
+            }
+        },
+        "dto.DiskPartition": {
+            "type": "object",
+            "properties": {
+                "fs_type": {
+                    "type": "string",
+                    "example": "xfs"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "sdb1"
+                },
+                "part_label": {
+                    "type": "string",
+                    "example": "primary"
+                },
+                "part_type": {
+                    "type": "string",
+                    "example": "0fc63daf-8483-4772-8e79-3d69d8477de4"
+                },
+                "size_bytes": {
+                    "type": "integer",
+                    "example": 12000137576448
                 }
             }
         },
@@ -8878,6 +11503,34 @@ const docTemplate = `{
                 "total_memory_usage_mb": {
                     "type": "number",
                     "example": 8192
+                }
+            }
+        },
+        "dto.DockerAutostartEntry": {
+            "type": "object",
+            "properties": {
+                "auto_start": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "id": {
+                    "type": "string",
+                    "example": "plex"
+                },
+                "wait_seconds": {
+                    "type": "integer",
+                    "example": 15
+                }
+            }
+        },
+        "dto.DockerAutostartOrderRequest": {
+            "type": "object",
+            "properties": {
+                "containers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.DockerAutostartEntry"
+                    }
                 }
             }
         },
@@ -9751,6 +12404,40 @@ const docTemplate = `{
                 "FanTempSourceDrives"
             ]
         },
+        "dto.FlashBackupRequest": {
+            "type": "object",
+            "properties": {
+                "compression_level": {
+                    "type": "integer"
+                },
+                "destination_dir": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.FlashBackupResponse": {
+            "type": "object",
+            "properties": {
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "filename": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                },
+                "sha256": {
+                    "type": "string"
+                },
+                "size_bytes": {
+                    "type": "integer"
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.FlashDriveHealth": {
             "description": "USB flash boot drive health information",
             "type": "object",
@@ -10298,6 +12985,7 @@ const docTemplate = `{
             "properties": {
                 "payload": {},
                 "qos": {
+                    "description": "QoS (0-2) and Retained use the configured MQTT defaults when omitted.",
                     "type": "integer",
                     "example": 1
                 },
@@ -11803,6 +14491,96 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.NotificationBatchItemResult": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "example": "Array_Started_1751500000.notify"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "notification not found"
+                },
+                "status": {
+                    "description": "\"succeeded\", \"failed\", \"skipped\"",
+                    "type": "string",
+                    "example": "succeeded"
+                }
+            }
+        },
+        "dto.NotificationBatchRequest": {
+            "type": "object",
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "dto.NotificationBatchResponse": {
+            "type": "object",
+            "properties": {
+                "failed": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "overview": {
+                    "$ref": "#/definitions/dto.NotificationOverview"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.NotificationBatchItemResult"
+                    }
+                },
+                "skipped": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "succeeded": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.NotificationBulkFilterRequest": {
+            "type": "object",
+            "properties": {
+                "importance": {
+                    "type": "string",
+                    "example": "info"
+                }
+            }
+        },
+        "dto.NotificationBulkResponse": {
+            "type": "object",
+            "properties": {
+                "affected_count": {
+                    "type": "integer",
+                    "example": 5
+                },
+                "message": {
+                    "type": "string",
+                    "example": "All notifications archived successfully"
+                },
+                "overview": {
+                    "$ref": "#/definitions/dto.NotificationOverview"
+                },
+                "skipped_count": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.NotificationCounts": {
             "type": "object",
             "properties": {
@@ -11821,6 +14599,61 @@ const docTemplate = `{
                 "warning": {
                     "type": "integer",
                     "example": 2
+                }
+            }
+        },
+        "dto.NotificationCreateRequest": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string",
+                    "example": "The array has been successfully started"
+                },
+                "if_unique": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "importance": {
+                    "description": "\"alert\", \"warning\", \"info\", \"normal\"",
+                    "type": "string",
+                    "example": "info"
+                },
+                "link": {
+                    "type": "string",
+                    "example": "/Dashboard"
+                },
+                "subject": {
+                    "type": "string",
+                    "example": "Array Status"
+                },
+                "title": {
+                    "type": "string",
+                    "example": "Array Started"
+                }
+            }
+        },
+        "dto.NotificationCreateResponse": {
+            "type": "object",
+            "properties": {
+                "created": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "deduplicated": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "existing_id": {
+                    "type": "string",
+                    "example": "Array_Started_1751500000.notify"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "Array_Started_1751500000.notify"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Notification created successfully"
                 }
             }
         },
@@ -11878,6 +14711,73 @@ const docTemplate = `{
                     "description": "UpdateAvailable is true when LatestVersion != \"\" and LatestVersion != CurrentVersion.",
                     "type": "boolean",
                     "example": false
+                }
+            }
+        },
+        "dto.PCIDevice": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string",
+                    "example": "0000:01:00.0"
+                },
+                "class_code": {
+                    "type": "string",
+                    "example": "030000"
+                },
+                "class_name": {
+                    "type": "string",
+                    "example": "VGA compatible controller"
+                },
+                "device_id": {
+                    "type": "string",
+                    "example": "1b80"
+                },
+                "device_name": {
+                    "type": "string",
+                    "example": "GP104 [GeForce GTX 1080]"
+                },
+                "driver": {
+                    "type": "string",
+                    "example": "vfio-pci"
+                },
+                "iommu_group": {
+                    "type": "integer",
+                    "example": 12
+                },
+                "vendor_id": {
+                    "type": "string",
+                    "example": "10de"
+                },
+                "vendor_name": {
+                    "type": "string",
+                    "example": "NVIDIA Corporation"
+                },
+                "vfio_bound": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "vfio_configured": {
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
+        "dto.PCIDeviceList": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "devices": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.PCIDevice"
+                    }
+                },
+                "timestamp": {
+                    "type": "string"
                 }
             }
         },
@@ -12180,6 +15080,19 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.PluginInstallRequest": {
+            "type": "object",
+            "properties": {
+                "forced": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "url": {
+                    "type": "string",
+                    "example": "https://raw.githubusercontent.com/org/repo/main/example.plg"
+                }
+            }
+        },
         "dto.PluginList": {
             "description": "List of installed Unraid plugins",
             "type": "object",
@@ -12200,6 +15113,203 @@ const docTemplate = `{
                 "updates_available": {
                     "type": "integer",
                     "example": 2
+                }
+            }
+        },
+        "dto.PluginOperation": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "example": "install"
+                },
+                "completed_at": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "filename": {
+                    "type": "string",
+                    "example": "example.plg"
+                },
+                "forced": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "string",
+                    "example": "plgop_0123456789abcdef"
+                },
+                "output": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "output_truncated": {
+                    "type": "boolean"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.PluginOperationItem"
+                    }
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "running"
+                },
+                "target": {
+                    "type": "string",
+                    "example": "example"
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "url": {
+                    "type": "string",
+                    "example": "https://raw.githubusercontent.com/org/repo/main/example.plg"
+                }
+            }
+        },
+        "dto.PluginOperationAccepted": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string",
+                    "example": "Plugin install started"
+                },
+                "operation": {
+                    "$ref": "#/definitions/dto.PluginOperation"
+                },
+                "operation_id": {
+                    "type": "string",
+                    "example": "plgop_0123456789abcdef"
+                },
+                "success": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.PluginOperationErrorResponse": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "example": "operation_in_progress"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string",
+                    "example": "Another plugin operation is already in progress"
+                },
+                "operation_id": {
+                    "type": "string",
+                    "example": "plgop_0123456789abcdef"
+                },
+                "success": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.PluginOperationItem": {
+            "type": "object",
+            "properties": {
+                "error": {
+                    "type": "string"
+                },
+                "filename": {
+                    "type": "string",
+                    "example": "example.plg"
+                },
+                "name": {
+                    "type": "string",
+                    "example": "example"
+                },
+                "previous_version": {
+                    "type": "string",
+                    "example": "2026.01.01"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is one of \"succeeded\", \"failed\", \"skipped\", or \"cancelled\".",
+                    "type": "string",
+                    "example": "succeeded"
+                },
+                "target_version": {
+                    "type": "string",
+                    "example": "2026.02.01"
+                }
+            }
+        },
+        "dto.PluginOperationList": {
+            "type": "object",
+            "properties": {
+                "operations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.PluginOperation"
+                    }
+                },
+                "timestamp": {
+                    "type": "string"
+                },
+                "total_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "dto.PluginUpdateAllResponse": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string",
+                    "example": "No eligible plugin updates available"
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.PluginOperationItem"
+                    }
+                },
+                "skipped": {
+                    "type": "integer",
+                    "example": 0
+                },
+                "success": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "timestamp": {
+                    "type": "string"
+                },
+                "updated": {
+                    "type": "integer",
+                    "example": 0
+                }
+            }
+        },
+        "dto.PluginUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "force": {
+                    "type": "boolean",
+                    "example": false
                 }
             }
         },
@@ -12407,6 +15517,23 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.RevokeTokenResponse": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string"
+                },
+                "success": {
+                    "type": "boolean"
+                },
+                "timestamp": {
+                    "type": "string"
+                },
+                "token": {
+                    "$ref": "#/definitions/dto.TokenInfo"
+                }
+            }
+        },
         "dto.RiskTier": {
             "type": "string",
             "enum": [
@@ -12460,6 +15587,46 @@ const docTemplate = `{
                 "worst": {
                     "type": "integer",
                     "example": 100
+                }
+            }
+        },
+        "dto.SSHSettings": {
+            "description": "Persistent SSH configuration and runtime sshd status",
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "Whether SSH is persistently enabled (USE_SSH=\"yes\")",
+                    "type": "boolean",
+                    "example": true
+                },
+                "port": {
+                    "description": "Configured SSH listening port (PORTSSH, defaults to 22)",
+                    "type": "integer",
+                    "example": 22
+                },
+                "running": {
+                    "description": "Whether sshd is currently running",
+                    "type": "boolean",
+                    "example": true
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.SSHSettingsUpdateRequest": {
+            "description": "Partial update payload for persistent SSH configuration",
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "description": "Persistently enable or disable SSH",
+                    "type": "boolean",
+                    "example": true
+                },
+                "port": {
+                    "description": "Target SSH port (1..65535)",
+                    "type": "integer",
+                    "example": 2222
                 }
             }
         },
@@ -13486,6 +16653,80 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.SystemBootInfo": {
+            "type": "object",
+            "properties": {
+                "array_stopped": {
+                    "type": "boolean",
+                    "example": false
+                },
+                "boot_eligible": {
+                    "description": "Unraid 7.3+ var.ini internal-boot eligibility flags (omitted on older releases).",
+                    "type": "boolean",
+                    "example": true
+                },
+                "boot_pool": {
+                    "description": "ZFS boot pool name when present",
+                    "type": "string",
+                    "example": "boot"
+                },
+                "boot_pool_type": {
+                    "description": "\"single\", \"mirror\" when on a ZFS boot pool",
+                    "type": "string",
+                    "example": "mirror"
+                },
+                "boot_size_default_mib": {
+                    "type": "integer",
+                    "example": 16384
+                },
+                "booted_from_flash_with_internal_boot_setup": {
+                    "description": "True when booted from USB flash while another non-USB disk already carries\nan internal-boot GPT partition layout.",
+                    "type": "boolean",
+                    "example": false
+                },
+                "candidate_drives": {
+                    "description": "Non-USB assignable candidate drives and aggregated human-readable warnings.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.BootCandidateDrive"
+                    }
+                },
+                "device": {
+                    "description": "Backing device of the boot partition",
+                    "type": "string",
+                    "example": "sda1"
+                },
+                "device_type": {
+                    "description": "Current boot device fields (matching BootInfo).",
+                    "type": "string",
+                    "example": "usb"
+                },
+                "drive_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "enable_boot_transfer": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "filesystem": {
+                    "description": "Boot partition filesystem",
+                    "type": "string",
+                    "example": "vfat"
+                },
+                "reserved_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "timestamp": {
+                    "type": "string"
+                }
+            }
+        },
         "dto.SystemInfo": {
             "type": "object",
             "properties": {
@@ -13501,6 +16742,22 @@ const docTemplate = `{
                     "type": "string",
                     "example": "1.4"
                 },
+                "config_error": {
+                    "type": "string",
+                    "example": ""
+                },
+                "config_valid": {
+                    "type": "boolean",
+                    "example": true
+                },
+                "cpu_breakdown": {
+                    "description": "CPUBreakdown is the /proc/stat CPU time state breakdown over the same\ncollection window as CPUUsage (omitted when unavailable).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.CPUBreakdown"
+                        }
+                    ]
+                },
                 "cpu_cores": {
                     "type": "integer",
                     "example": 8
@@ -13512,6 +16769,13 @@ const docTemplate = `{
                 "cpu_model": {
                     "type": "string",
                     "example": "Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz"
+                },
+                "cpu_packages": {
+                    "description": "CPUPackages holds per-socket CPU package power and temperature readings\nmerged from Intel RAPL and hwmon/sensors (omitted when unavailable).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.CPUPackageInfo"
+                    }
                 },
                 "cpu_per_core_usage": {
                     "description": "CPUPerCore uses the same snapshot as CPUUsage; first readings and new cores use the average since boot.\nZero deltas retain the previous reading and baseline.",
@@ -13625,6 +16889,11 @@ const docTemplate = `{
                     "type": "number",
                     "example": 21504
                 },
+                "safe_mode": {
+                    "description": "Boot \u0026 Configuration Health (from var.ini; omitted when unavailable)",
+                    "type": "boolean",
+                    "example": false
+                },
                 "server_model": {
                     "description": "System Information",
                     "type": "string",
@@ -13637,6 +16906,10 @@ const docTemplate = `{
                             "$ref": "#/definitions/dto.SourceStatus"
                         }
                     ]
+                },
+                "start_mode": {
+                    "type": "string",
+                    "example": "Normal"
                 },
                 "swap_free_bytes": {
                     "type": "integer",
@@ -13710,6 +16983,70 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.SystemTime": {
+            "description": "System time, timezone, and NTP synchronization status",
+            "type": "object",
+            "properties": {
+                "current_time": {
+                    "description": "Current server time in UTC RFC 3339 format",
+                    "type": "string",
+                    "example": "2026-04-12T10:30:00Z"
+                },
+                "ntp_running": {
+                    "description": "Whether ntpd or chronyd is currently running",
+                    "type": "boolean",
+                    "example": true
+                },
+                "ntp_servers": {
+                    "description": "Configured NTP servers (4 positional slots; \"\" for unused slots)",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "time_zone": {
+                    "description": "Configured Unraid timezone (IANA identifier or \"custom\")",
+                    "type": "string",
+                    "example": "UTC"
+                },
+                "timestamp": {
+                    "type": "string"
+                },
+                "use_ntp": {
+                    "description": "Whether NTP synchronization is enabled",
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
+        "dto.SystemTimeUpdateRequest": {
+            "description": "Partial update payload for persistent system time and NTP configuration",
+            "type": "object",
+            "properties": {
+                "manual_date_time": {
+                    "description": "Manual local date/time (YYYY-MM-DD HH:mm:ss) when use_ntp is false",
+                    "type": "string",
+                    "example": "2026-04-12 10:30:00"
+                },
+                "ntp_servers": {
+                    "description": "Up to 4 NTP server hostnames or IP addresses",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "time_zone": {
+                    "description": "Target IANA timezone identifier",
+                    "type": "string",
+                    "example": "America/New_York"
+                },
+                "use_ntp": {
+                    "description": "Enable or disable NTP synchronization",
+                    "type": "boolean",
+                    "example": true
+                }
+            }
+        },
         "dto.TPMInfo": {
             "type": "object",
             "properties": {
@@ -13755,6 +17092,90 @@ const docTemplate = `{
                 "value_celsius": {
                     "type": "number",
                     "example": 45
+                }
+            }
+        },
+        "dto.TimezoneList": {
+            "description": "List of selectable Unraid timezones",
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer",
+                    "example": 418
+                },
+                "timestamp": {
+                    "type": "string"
+                },
+                "timezones": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.TimezoneOption"
+                    }
+                }
+            }
+        },
+        "dto.TimezoneOption": {
+            "description": "Selectable Unraid timezone option",
+            "type": "object",
+            "properties": {
+                "label": {
+                    "description": "Human-readable display label",
+                    "type": "string",
+                    "example": "(UTC-05:00) Eastern Time"
+                },
+                "value": {
+                    "description": "IANA timezone identifier",
+                    "type": "string",
+                    "example": "America/New_York"
+                }
+            }
+        },
+        "dto.TokenInfo": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "domains": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "last_used_at": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "prefix": {
+                    "type": "string"
+                },
+                "revoked": {
+                    "type": "boolean"
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "dto.TokenListResponse": {
+            "type": "object",
+            "properties": {
+                "legacy_api_token_configured": {
+                    "type": "boolean"
+                },
+                "tokens": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.TokenInfo"
+                    }
                 }
             }
         },
@@ -13830,6 +17251,180 @@ const docTemplate = `{
                 "enabled": {
                     "type": "boolean",
                     "example": true
+                }
+            }
+        },
+        "dto.UPSConfig": {
+            "description": "Built-in Unraid apcupsd UPS configuration and daemon status",
+            "type": "object",
+            "properties": {
+                "battery_level": {
+                    "description": "Battery charge percentage threshold to initiate shutdown (BATTERYLEVEL, 0-100)",
+                    "type": "integer",
+                    "example": 10
+                },
+                "custom_ups_cable": {
+                    "description": "Custom cable identifier when ups_cable is \"custom\" (CUSTOMUPSCABLE)",
+                    "type": "string",
+                    "example": ""
+                },
+                "device": {
+                    "description": "UPS device path or network target (DEVICE); empty when ups_type is \"usb\"; pcnet passphrases and snmp community/v3 credentials are masked as [REDACTED]",
+                    "type": "string",
+                    "example": ""
+                },
+                "enabled": {
+                    "description": "Whether apcupsd is persistently enabled (SERVICE=\"enable\")",
+                    "type": "boolean",
+                    "example": true
+                },
+                "kill_ups": {
+                    "description": "Whether to turn off UPS after server shutdown (KILLUPS=\"yes\" and rc.6 killpower hook)",
+                    "type": "boolean",
+                    "example": false
+                },
+                "minutes": {
+                    "description": "Remaining runtime minutes threshold to initiate shutdown (MINUTES, \u003e= 0)",
+                    "type": "integer",
+                    "example": 10
+                },
+                "model_name": {
+                    "description": "Read-only UPS model name from apcupsd.conf or dynamix.apcupsd.cfg (MODELNAME)",
+                    "type": "string",
+                    "example": ""
+                },
+                "net_server": {
+                    "description": "Read-only NIS network server setting from apcupsd.conf (NETSERVER)",
+                    "type": "string",
+                    "example": "on"
+                },
+                "nis_ip": {
+                    "description": "Read-only NIS listen IP from apcupsd.conf (NISIP)",
+                    "type": "string",
+                    "example": "0.0.0.0"
+                },
+                "override_ups_capacity": {
+                    "description": "Manual nominal UPS capacity override in watts (OVERRIDE_UPS_CAPACITY); null when not overridden",
+                    "type": "integer",
+                    "x-nullable": true,
+                    "example": 1000
+                },
+                "running": {
+                    "description": "Whether apcupsd daemon is currently running",
+                    "type": "boolean",
+                    "example": true
+                },
+                "timeout": {
+                    "description": "Seconds on battery before initiating shutdown (TIMEOUT, 0 = disabled)",
+                    "type": "integer",
+                    "example": 0
+                },
+                "timestamp": {
+                    "type": "string"
+                },
+                "ups_cable": {
+                    "description": "UPS cable type (UPSCABLE)",
+                    "type": "string",
+                    "enum": [
+                        "usb",
+                        "simple",
+                        "smart",
+                        "ether",
+                        "custom"
+                    ],
+                    "example": "usb"
+                },
+                "ups_name": {
+                    "description": "Read-only UPS name from apcupsd.conf (UPSNAME)",
+                    "type": "string",
+                    "example": ""
+                },
+                "ups_type": {
+                    "description": "UPS protocol/driver type (UPSTYPE)",
+                    "type": "string",
+                    "enum": [
+                        "usb",
+                        "apcsmart",
+                        "net",
+                        "snmp",
+                        "dumb",
+                        "pcnet",
+                        "modbus"
+                    ],
+                    "example": "usb"
+                }
+            }
+        },
+        "dto.UPSConfigUpdateRequest": {
+            "description": "Partial update payload for Unraid's built-in apcupsd UPS configuration",
+            "type": "object",
+            "properties": {
+                "battery_level": {
+                    "description": "Battery charge percent threshold (0-100)",
+                    "type": "integer",
+                    "example": 10
+                },
+                "custom_ups_cable": {
+                    "description": "Custom cable string (required when ups_cable is \"custom\", max 40 chars)",
+                    "type": "string",
+                    "example": "940-0625A"
+                },
+                "device": {
+                    "description": "UPS device path or network target (required unless ups_type is \"usb\" or \"modbus\", cleared when ups_type == \"usb\")",
+                    "type": "string",
+                    "example": ""
+                },
+                "enabled": {
+                    "description": "Enable or disable apcupsd service",
+                    "type": "boolean",
+                    "example": true
+                },
+                "kill_ups": {
+                    "description": "Turn off UPS after server shutdown",
+                    "type": "boolean",
+                    "example": false
+                },
+                "minutes": {
+                    "description": "Remaining runtime minutes threshold (\u003e= 0)",
+                    "type": "integer",
+                    "example": 10
+                },
+                "override_ups_capacity": {
+                    "description": "Override nominal UPS capacity in watts (\u003e= 0); explicit null clears override; omit to preserve",
+                    "type": "integer",
+                    "x-nullable": true,
+                    "example": 1000
+                },
+                "timeout": {
+                    "description": "Seconds on battery before shutdown (\u003e= 0; 0 disables)",
+                    "type": "integer",
+                    "example": 0
+                },
+                "ups_cable": {
+                    "description": "UPS cable type",
+                    "type": "string",
+                    "enum": [
+                        "usb",
+                        "simple",
+                        "smart",
+                        "ether",
+                        "custom"
+                    ],
+                    "example": "usb"
+                },
+                "ups_type": {
+                    "description": "UPS protocol/driver type",
+                    "type": "string",
+                    "enum": [
+                        "usb",
+                        "apcsmart",
+                        "net",
+                        "snmp",
+                        "dumb",
+                        "pcnet",
+                        "modbus"
+                    ],
+                    "example": "usb"
                 }
             }
         },
@@ -13943,6 +17538,69 @@ const docTemplate = `{
                     "type": "integer",
                     "x-nullable": true,
                     "example": 0
+                }
+            }
+        },
+        "dto.USBDevice": {
+            "type": "object",
+            "properties": {
+                "bus": {
+                    "type": "integer",
+                    "example": 1
+                },
+                "class": {
+                    "type": "string",
+                    "example": "00"
+                },
+                "description": {
+                    "type": "string",
+                    "example": "SanDisk Corp. Cruzer Blade"
+                },
+                "device": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "manufacturer": {
+                    "type": "string",
+                    "example": "SanDisk"
+                },
+                "max_power": {
+                    "type": "string",
+                    "example": "200mA"
+                },
+                "product": {
+                    "type": "string",
+                    "example": "Cruzer Blade"
+                },
+                "product_id": {
+                    "type": "string",
+                    "example": "5567"
+                },
+                "speed": {
+                    "type": "string",
+                    "example": "480"
+                },
+                "vendor_id": {
+                    "type": "string",
+                    "example": "0781"
+                }
+            }
+        },
+        "dto.USBDeviceList": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer",
+                    "example": 2
+                },
+                "devices": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.USBDevice"
+                    }
+                },
+                "timestamp": {
+                    "type": "string"
                 }
             }
         },
@@ -14643,6 +18301,28 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.WarningsAndAlertsResponse": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer",
+                    "example": 3
+                },
+                "notifications": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.Notification"
+                    }
+                },
+                "timestamp": {
+                    "type": "string"
+                },
+                "total_unique": {
+                    "type": "integer",
+                    "example": 3
+                }
+            }
+        },
         "dto.ZFSARCStats": {
             "type": "object",
             "properties": {
@@ -15087,7 +18767,7 @@ const docTemplate = `{
     },
     "securityDefinitions": {
         "BearerAuth": {
-            "description": "Bearer authentication is optional. To require it, set API_TOKEN. Send \"Bearer \u003ctoken\u003e\" on each protected request. The agent keeps /api/v1/health and /swagger/ open.",
+            "description": "Bearer authentication activates when legacy API_TOKEN is set or at least one active managed API token (uma_*) exists in tokens.json. Send \"Bearer \u003ctoken\u003e\" on each protected request. Legacy API_TOKEN grants implicit admin access; managed tokens enforce read_only, operator (with optional domain allowlist), or admin roles. The agent keeps /api/v1/health and /swagger/ open.",
             "type": "apiKey",
             "name": "Authorization",
             "in": "header"
@@ -15181,6 +18861,10 @@ const docTemplate = `{
         {
             "description": "System tuning endpoints (turbo boost, disk cache, inotify, NIC offloads, ring buffers)",
             "name": "Tuning"
+        },
+        {
+            "description": "Scoped multi-key API token management and current principal inspection (read_only, operator, admin)",
+            "name": "Authentication"
         }
     ]
 }`

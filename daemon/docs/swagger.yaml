@@ -385,6 +385,12 @@ definitions:
     properties:
       answer:
         type: string
+      auth_domains:
+        items:
+          type: string
+        type: array
+      auth_role:
+        type: string
       ended_at:
         type: string
       error:
@@ -550,6 +556,44 @@ definitions:
       tool_name:
         type: string
     type: object
+  dto.ArraySlotAssignRequest:
+    properties:
+      allow_parity:
+        example: false
+        type: boolean
+      disk_id:
+        example: WDC_WD120EFBX-68B0EN0_WD-ABC123
+        type: string
+      force:
+        example: false
+        type: boolean
+    type: object
+  dto.ArraySlotAssignmentResponse:
+    properties:
+      device:
+        example: sde
+        type: string
+      disk_id:
+        example: WDC_WD120EFBX-68B0EN0_WD-ABC123
+        type: string
+      idx:
+        example: 1
+        type: integer
+      role:
+        example: data
+        type: string
+      slot:
+        example: disk1
+        type: string
+      timestamp:
+        type: string
+    type: object
+  dto.ArraySlotUnassignRequest:
+    properties:
+      allow_parity:
+        example: false
+        type: boolean
+    type: object
   dto.ArrayStatus:
     properties:
       capacity_sampled_at:
@@ -561,14 +605,35 @@ definitions:
       free_bytes:
         example: 54975581388800
         type: integer
+      fs_state:
+        example: Started
+        type: string
       num_data_disks:
         example: 8
+        type: integer
+      num_disabled_disks:
+        example: 0
         type: integer
       num_disks:
         example: 10
         type: integer
+      num_invalid_disks:
+        example: 0
+        type: integer
+      num_missing_disks:
+        example: 0
+        type: integer
+      num_mounted_disks:
+        example: 8
+        type: integer
+      num_new_disks:
+        example: 0
+        type: integer
       num_parity_disks:
         example: 2
+        type: integer
+      num_unmountable_disks:
+        example: 0
         type: integer
       parity_check_progress:
         example: 0
@@ -594,6 +659,67 @@ definitions:
       used_percent:
         example: 45.5
         type: number
+    type: object
+  dto.AssignableDisk:
+    properties:
+      bytes_per_sector:
+        example: 512
+        type: integer
+      device:
+        example: sde
+        type: string
+      firmware_revision:
+        example: 83.00A83
+        type: string
+      id:
+        example: WDC_WD120EFBX-68B0EN0_WD-WMC4N0123456
+        type: string
+      interface_type:
+        example: sata
+        type: string
+      model:
+        example: WDC WD120EFBX-68B0EN0
+        type: string
+      name:
+        example: dev1
+        type: string
+      partitions:
+        items:
+          $ref: '#/definitions/dto.DiskPartition'
+        type: array
+      serial_number:
+        example: WD-WMC4N0123456
+        type: string
+      size_bytes:
+        example: 12000138625024
+        type: integer
+    type: object
+  dto.AssignableDiskList:
+    properties:
+      count:
+        example: 1
+        type: integer
+      disks:
+        items:
+          $ref: '#/definitions/dto.AssignableDisk'
+        type: array
+      timestamp:
+        type: string
+    type: object
+  dto.AuthMeResponse:
+    properties:
+      domains:
+        items:
+          type: string
+        type: array
+      id:
+        type: string
+      legacy:
+        type: boolean
+      name:
+        type: string
+      role:
+        type: string
     type: object
   dto.AvailableDriveSensor:
     properties:
@@ -681,6 +807,37 @@ definitions:
         example: "1.02"
         type: string
     type: object
+  dto.BootCandidateDrive:
+    properties:
+      device:
+        example: nvme1n1
+        type: string
+      eligible:
+        example: true
+        type: boolean
+      id:
+        example: Samsung_SSD_980_PRO_2TB_S5GXNX0R999999
+        type: string
+      interface_type:
+        example: nvme
+        type: string
+      model:
+        example: Samsung SSD 980 PRO 2TB
+        type: string
+      name:
+        example: dev1
+        type: string
+      serial_number:
+        example: S5GXNX0R999999
+        type: string
+      size_bytes:
+        example: 2000398934016
+        type: integer
+      warnings:
+        items:
+          type: string
+        type: array
+    type: object
   dto.BootInfo:
     properties:
       boot_pool:
@@ -703,6 +860,36 @@ definitions:
         description: Boot partition filesystem
         example: vfat
         type: string
+    type: object
+  dto.CPUBreakdown:
+    properties:
+      guest:
+        example: 0
+        type: number
+      idle:
+        example: 62.5
+        type: number
+      iowait:
+        example: 2.3
+        type: number
+      irq:
+        example: 0.1
+        type: number
+      nice:
+        example: 0.2
+        type: number
+      softirq:
+        example: 1.2
+        type: number
+      steal:
+        example: 0.2
+        type: number
+      system:
+        example: 8.1
+        type: number
+      user:
+        example: 25.4
+        type: number
     type: object
   dto.CPUCacheInfo:
     properties:
@@ -796,6 +983,21 @@ definitions:
       voltage:
         example: 1.0 V
         type: string
+    type: object
+  dto.CPUPackageInfo:
+    properties:
+      id:
+        example: 0
+        type: integer
+      name:
+        example: package-0
+        type: string
+      power_watts:
+        example: 32.5
+        type: number
+      temp_celsius:
+        example: 48
+        type: number
     type: object
   dto.CPUPowerState:
     properties:
@@ -982,6 +1184,28 @@ definitions:
         description: Enabled controls whether autostart is turned on (true) or off
           (false).
         type: boolean
+      wait_seconds:
+        description: |-
+          WaitSeconds optionally sets the post-start wait delay in seconds (0..3600).
+          When omitted and Enabled is true, any existing wait delay is preserved.
+          Passing 0 explicitly clears the wait delay.
+        example: 15
+        type: integer
+    type: object
+  dto.ContainerBatchUpdateRequest:
+    properties:
+      containers:
+        description: |-
+          Containers is the ordered list of 1..100 container IDs or names to update.
+          Duplicate references are deduplicated while preserving their first-seen order.
+        items:
+          type: string
+        type: array
+      force:
+        description: Force recreates each requested container even if its image did
+          not change.
+        example: false
+        type: boolean
     type: object
   dto.ContainerBulkUpdateResult:
     properties:
@@ -1003,6 +1227,17 @@ definitions:
     type: object
   dto.ContainerDetail:
     properties:
+      auto_start:
+        description: Autostart metadata — parsed from Unraid's /var/lib/docker/unraid-autostart
+          file (#416).
+        example: true
+        type: boolean
+      auto_start_order:
+        example: 1
+        type: integer
+      auto_start_wait:
+        example: 15
+        type: integer
       catalog_link:
         description: CatalogLink comes from the native Unraid user template. Omitted
           means unknown.
@@ -1060,9 +1295,15 @@ definitions:
       ip_address:
         example: 172.17.0.2
         type: string
+      is_orphaned:
+        type: boolean
       mac_address:
         description: Container MAC (Docker 29 / Unraid 7.3 fixed-MAC support)
         example: 02:42:ac:11:00:02
+        type: string
+      managed_by:
+        description: Native DockerMan template metadata and management origin (#418).
+        example: dockerman
         type: string
       memory_display:
         example: 1 GiB / 8 GiB
@@ -1111,11 +1352,20 @@ definitions:
         items:
           $ref: '#/definitions/dto.PortMapping'
         type: array
+      project_url:
+        example: https://www.plex.tv/
+        type: string
+      registry_url:
+        example: https://hub.docker.com/r/plexinc/pms-docker
+        type: string
       restart_count:
         example: 0
         type: integer
       restart_policy:
         example: unless-stopped
+        type: string
+      shell:
+        example: bash
         type: string
       source_status:
         $ref: '#/definitions/dto.SourceStatus'
@@ -1124,6 +1374,18 @@ definitions:
         type: string
       status:
         example: Up 2 days
+        type: string
+      support_url:
+        example: https://forums.unraid.net/topic/12345
+        type: string
+      tailscale:
+        $ref: '#/definitions/dto.ContainerTailscaleStatus'
+      tailscale_enabled:
+        description: Tailscale-in-Docker telemetry — local-only status from Unraid
+          7.x Tailscale integration (#417).
+        type: boolean
+      template_path:
+        example: /boot/config/plugins/dockerMan/templates-user/my-plex.xml
         type: string
       timestamp:
         type: string
@@ -1148,6 +1410,9 @@ definitions:
         items:
           $ref: '#/definitions/dto.VolumeMapping'
         type: array
+      web_ui_url:
+        example: http://192.168.1.100:32400/web
+        type: string
     type: object
   dto.ContainerHealthStatus:
     properties:
@@ -1160,6 +1425,17 @@ definitions:
     type: object
   dto.ContainerInfo:
     properties:
+      auto_start:
+        description: Autostart metadata — parsed from Unraid's /var/lib/docker/unraid-autostart
+          file (#416).
+        example: true
+        type: boolean
+      auto_start_order:
+        example: 1
+        type: integer
+      auto_start_wait:
+        example: 15
+        type: integer
       compose_config_files:
         items:
           type: string
@@ -1207,9 +1483,15 @@ definitions:
       ip_address:
         example: 172.17.0.2
         type: string
+      is_orphaned:
+        type: boolean
       mac_address:
         description: Container MAC (Docker 29 / Unraid 7.3 fixed-MAC support)
         example: 02:42:ac:11:00:02
+        type: string
+      managed_by:
+        description: Native DockerMan template metadata and management origin (#418).
+        example: dockerman
         type: string
       memory_display:
         example: 1 GiB / 8 GiB
@@ -1258,11 +1540,20 @@ definitions:
         items:
           $ref: '#/definitions/dto.PortMapping'
         type: array
+      project_url:
+        example: https://www.plex.tv/
+        type: string
+      registry_url:
+        example: https://hub.docker.com/r/plexinc/pms-docker
+        type: string
       restart_count:
         example: 0
         type: integer
       restart_policy:
         example: unless-stopped
+        type: string
+      shell:
+        example: bash
         type: string
       source_status:
         $ref: '#/definitions/dto.SourceStatus'
@@ -1271,6 +1562,18 @@ definitions:
         type: string
       status:
         example: Up 2 days
+        type: string
+      support_url:
+        example: https://forums.unraid.net/topic/12345
+        type: string
+      tailscale:
+        $ref: '#/definitions/dto.ContainerTailscaleStatus'
+      tailscale_enabled:
+        description: Tailscale-in-Docker telemetry — local-only status from Unraid
+          7.x Tailscale integration (#417).
+        type: boolean
+      template_path:
+        example: /boot/config/plugins/dockerMan/templates-user/my-plex.xml
         type: string
       timestamp:
         type: string
@@ -1295,6 +1598,9 @@ definitions:
         items:
           $ref: '#/definitions/dto.VolumeMapping'
         type: array
+      web_ui_url:
+        example: http://192.168.1.100:32400/web
+        type: string
     type: object
   dto.ContainerLogs:
     properties:
@@ -1377,6 +1683,9 @@ definitions:
       size_display:
         example: 1.0 GiB
         type: string
+      size_log_bytes:
+        example: 1048576
+        type: integer
       size_root_fs_bytes:
         example: 1073741824
         type: integer
@@ -1384,6 +1693,67 @@ definitions:
         example: 104857600
         type: integer
       timestamp:
+        type: string
+    type: object
+  dto.ContainerTailscaleExitNodeStatus:
+    properties:
+      id:
+        example: n123456CNTRL
+        type: string
+      online:
+        example: true
+        type: boolean
+      tailscale_ips:
+        items:
+          type: string
+        type: array
+    type: object
+  dto.ContainerTailscaleStatus:
+    properties:
+      backend_state:
+        example: Running
+        type: string
+      dns_name:
+        example: plex.tail12345.ts.net
+        type: string
+      exit_node_status:
+        $ref: '#/definitions/dto.ContainerTailscaleExitNodeStatus'
+      hostname:
+        example: plex
+        type: string
+      is_exit_node:
+        example: false
+        type: boolean
+      key_expired:
+        example: false
+        type: boolean
+      key_expiry:
+        type: string
+      key_expiry_days:
+        example: 120
+        type: integer
+      needs_auth:
+        example: false
+        type: boolean
+      online:
+        example: true
+        type: boolean
+      primary_routes:
+        items:
+          type: string
+        type: array
+      relay:
+        example: nyc
+        type: string
+      tailscale_ips:
+        items:
+          type: string
+        type: array
+      version:
+        example: 1.80.3
+        type: string
+      web_ui_url:
+        example: https://plex.tail12345.ts.net
         type: string
     type: object
   dto.ContainerUpdateInfo:
@@ -1469,6 +1839,44 @@ definitions:
         example: 2
         type: integer
     type: object
+  dto.CreateTokenRequest:
+    properties:
+      domains:
+        items:
+          type: string
+        type: array
+      expires_at:
+        type: string
+      name:
+        type: string
+      role:
+        type: string
+    type: object
+  dto.CreateTokenResponse:
+    properties:
+      created_at:
+        type: string
+      domains:
+        items:
+          type: string
+        type: array
+      expires_at:
+        type: string
+      id:
+        type: string
+      last_used_at:
+        type: string
+      name:
+        type: string
+      prefix:
+        type: string
+      revoked:
+        type: boolean
+      role:
+        type: string
+      token:
+        type: string
+    type: object
   dto.DegradedSubsystems:
     properties:
       count:
@@ -1510,12 +1918,19 @@ definitions:
     type: object
   dto.DiskInfo:
     properties:
+      bytes_per_sector:
+        example: 512
+        type: integer
       device:
         example: sda
         type: string
       filesystem:
         description: FileSystem comes from disks.ini fsType, not the partition format.
         example: xfs
+        type: string
+      firmware_revision:
+        description: Kernel-only hardware and partition metadata (lsblk -J, zero spin-up)
+        example: 83.00A83
         type: string
       free_bytes:
         description: Free comes from disks.ini fsFree (KiB converted to bytes) when
@@ -1524,6 +1939,9 @@ definitions:
         type: integer
       id:
         example: disk1
+        type: string
+      interface_type:
+        example: sata
         type: string
       io_utilization_percent:
         example: 5.2
@@ -1538,6 +1956,10 @@ definitions:
       name:
         example: Disk 1
         type: string
+      partitions:
+        items:
+          $ref: '#/definitions/dto.DiskPartition'
+        type: array
       power_cycle_count:
         example: 100
         type: integer
@@ -1624,6 +2046,24 @@ definitions:
         type: integer
       write_ops:
         example: 50000
+        type: integer
+    type: object
+  dto.DiskPartition:
+    properties:
+      fs_type:
+        example: xfs
+        type: string
+      name:
+        example: sdb1
+        type: string
+      part_label:
+        example: primary
+        type: string
+      part_type:
+        example: 0fc63daf-8483-4772-8e79-3d69d8477de4
+        type: string
+      size_bytes:
+        example: 12000137576448
         type: integer
     type: object
   dto.DiskSettings:
@@ -1725,6 +2165,25 @@ definitions:
       total_memory_usage_mb:
         example: 8192
         type: number
+    type: object
+  dto.DockerAutostartEntry:
+    properties:
+      auto_start:
+        example: true
+        type: boolean
+      id:
+        example: plex
+        type: string
+      wait_seconds:
+        example: 15
+        type: integer
+    type: object
+  dto.DockerAutostartOrderRequest:
+    properties:
+      containers:
+        items:
+          $ref: '#/definitions/dto.DockerAutostartEntry'
+        type: array
     type: object
   dto.DockerNetworkInfo:
     properties:
@@ -2373,6 +2832,28 @@ definitions:
     x-enum-varnames:
     - FanTempSourceHwmon
     - FanTempSourceDrives
+  dto.FlashBackupRequest:
+    properties:
+      compression_level:
+        type: integer
+      destination_dir:
+        type: string
+    type: object
+  dto.FlashBackupResponse:
+    properties:
+      duration_ms:
+        type: integer
+      filename:
+        type: string
+      path:
+        type: string
+      sha256:
+        type: string
+      size_bytes:
+        type: integer
+      timestamp:
+        type: string
+    type: object
   dto.FlashDriveHealth:
     description: USB flash boot drive health information
     properties:
@@ -2772,6 +3253,8 @@ definitions:
     properties:
       payload: {}
       qos:
+        description: QoS (0-2) and Retained use the configured MQTT defaults when
+          omitted.
         example: 1
         type: integer
       retained:
@@ -3888,6 +4371,68 @@ definitions:
         example: unread
         type: string
     type: object
+  dto.NotificationBatchItemResult:
+    properties:
+      id:
+        example: Array_Started_1751500000.notify
+        type: string
+      message:
+        example: notification not found
+        type: string
+      status:
+        description: '"succeeded", "failed", "skipped"'
+        example: succeeded
+        type: string
+    type: object
+  dto.NotificationBatchRequest:
+    properties:
+      ids:
+        items:
+          type: string
+        type: array
+    type: object
+  dto.NotificationBatchResponse:
+    properties:
+      failed:
+        example: 1
+        type: integer
+      overview:
+        $ref: '#/definitions/dto.NotificationOverview'
+      results:
+        items:
+          $ref: '#/definitions/dto.NotificationBatchItemResult'
+        type: array
+      skipped:
+        example: 0
+        type: integer
+      succeeded:
+        example: 2
+        type: integer
+      timestamp:
+        type: string
+    type: object
+  dto.NotificationBulkFilterRequest:
+    properties:
+      importance:
+        example: info
+        type: string
+    type: object
+  dto.NotificationBulkResponse:
+    properties:
+      affected_count:
+        example: 5
+        type: integer
+      message:
+        example: All notifications archived successfully
+        type: string
+      overview:
+        $ref: '#/definitions/dto.NotificationOverview'
+      skipped_count:
+        example: 0
+        type: integer
+      timestamp:
+        type: string
+    type: object
   dto.NotificationCounts:
     properties:
       alert:
@@ -3902,6 +4447,46 @@ definitions:
       warning:
         example: 2
         type: integer
+    type: object
+  dto.NotificationCreateRequest:
+    properties:
+      description:
+        example: The array has been successfully started
+        type: string
+      if_unique:
+        example: false
+        type: boolean
+      importance:
+        description: '"alert", "warning", "info", "normal"'
+        example: info
+        type: string
+      link:
+        example: /Dashboard
+        type: string
+      subject:
+        example: Array Status
+        type: string
+      title:
+        example: Array Started
+        type: string
+    type: object
+  dto.NotificationCreateResponse:
+    properties:
+      created:
+        example: true
+        type: boolean
+      deduplicated:
+        example: false
+        type: boolean
+      existing_id:
+        example: Array_Started_1751500000.notify
+        type: string
+      id:
+        example: Array_Started_1751500000.notify
+        type: string
+      message:
+        example: Notification created successfully
+        type: string
     type: object
   dto.NotificationList:
     properties:
@@ -3944,6 +4529,54 @@ definitions:
           != CurrentVersion.
         example: false
         type: boolean
+    type: object
+  dto.PCIDevice:
+    properties:
+      address:
+        example: "0000:01:00.0"
+        type: string
+      class_code:
+        example: "030000"
+        type: string
+      class_name:
+        example: VGA compatible controller
+        type: string
+      device_id:
+        example: 1b80
+        type: string
+      device_name:
+        example: GP104 [GeForce GTX 1080]
+        type: string
+      driver:
+        example: vfio-pci
+        type: string
+      iommu_group:
+        example: 12
+        type: integer
+      vendor_id:
+        example: 10de
+        type: string
+      vendor_name:
+        example: NVIDIA Corporation
+        type: string
+      vfio_bound:
+        example: true
+        type: boolean
+      vfio_configured:
+        example: true
+        type: boolean
+    type: object
+  dto.PCIDeviceList:
+    properties:
+      count:
+        example: 2
+        type: integer
+      devices:
+        items:
+          $ref: '#/definitions/dto.PCIDevice'
+        type: array
+      timestamp:
+        type: string
     type: object
   dto.PSUDevice:
     properties:
@@ -4180,6 +4813,15 @@ definitions:
         example: 2025.10.27
         type: string
     type: object
+  dto.PluginInstallRequest:
+    properties:
+      forced:
+        example: false
+        type: boolean
+      url:
+        example: https://raw.githubusercontent.com/org/repo/main/example.plg
+        type: string
+    type: object
   dto.PluginList:
     description: List of installed Unraid plugins
     properties:
@@ -4195,6 +4837,143 @@ definitions:
       updates_available:
         example: 2
         type: integer
+    type: object
+  dto.PluginOperation:
+    properties:
+      action:
+        example: install
+        type: string
+      completed_at:
+        type: string
+      error:
+        type: string
+      filename:
+        example: example.plg
+        type: string
+      forced:
+        type: boolean
+      id:
+        example: plgop_0123456789abcdef
+        type: string
+      output:
+        items:
+          type: string
+        type: array
+      output_truncated:
+        type: boolean
+      results:
+        items:
+          $ref: '#/definitions/dto.PluginOperationItem'
+        type: array
+      started_at:
+        type: string
+      status:
+        example: running
+        type: string
+      target:
+        example: example
+        type: string
+      updated_at:
+        type: string
+      url:
+        example: https://raw.githubusercontent.com/org/repo/main/example.plg
+        type: string
+    type: object
+  dto.PluginOperationAccepted:
+    properties:
+      message:
+        example: Plugin install started
+        type: string
+      operation:
+        $ref: '#/definitions/dto.PluginOperation'
+      operation_id:
+        example: plgop_0123456789abcdef
+        type: string
+      success:
+        example: true
+        type: boolean
+      timestamp:
+        type: string
+    type: object
+  dto.PluginOperationErrorResponse:
+    properties:
+      code:
+        example: operation_in_progress
+        type: string
+      error:
+        type: string
+      message:
+        example: Another plugin operation is already in progress
+        type: string
+      operation_id:
+        example: plgop_0123456789abcdef
+        type: string
+      success:
+        example: false
+        type: boolean
+      timestamp:
+        type: string
+    type: object
+  dto.PluginOperationItem:
+    properties:
+      error:
+        type: string
+      filename:
+        example: example.plg
+        type: string
+      name:
+        example: example
+        type: string
+      previous_version:
+        example: 2026.01.01
+        type: string
+      reason:
+        type: string
+      status:
+        description: Status is one of "succeeded", "failed", "skipped", or "cancelled".
+        example: succeeded
+        type: string
+      target_version:
+        example: 2026.02.01
+        type: string
+    type: object
+  dto.PluginOperationList:
+    properties:
+      operations:
+        items:
+          $ref: '#/definitions/dto.PluginOperation'
+        type: array
+      timestamp:
+        type: string
+      total_count:
+        type: integer
+    type: object
+  dto.PluginUpdateAllResponse:
+    properties:
+      message:
+        example: No eligible plugin updates available
+        type: string
+      results:
+        items:
+          $ref: '#/definitions/dto.PluginOperationItem'
+        type: array
+      skipped:
+        example: 0
+        type: integer
+      success:
+        example: true
+        type: boolean
+      timestamp:
+        type: string
+      updated:
+        example: 0
+        type: integer
+    type: object
+  dto.PluginUpdateRequest:
+    properties:
+      force:
+        example: false
+        type: boolean
     type: object
   dto.PortConflict:
     properties:
@@ -4348,6 +5127,17 @@ definitions:
       timestamp:
         type: string
     type: object
+  dto.RevokeTokenResponse:
+    properties:
+      message:
+        type: string
+      success:
+        type: boolean
+      timestamp:
+        type: string
+      token:
+        $ref: '#/definitions/dto.TokenInfo'
+    type: object
   dto.RiskTier:
     enum:
     - read_only
@@ -4388,6 +5178,36 @@ definitions:
         type: string
       worst:
         example: 100
+        type: integer
+    type: object
+  dto.SSHSettings:
+    description: Persistent SSH configuration and runtime sshd status
+    properties:
+      enabled:
+        description: Whether SSH is persistently enabled (USE_SSH="yes")
+        example: true
+        type: boolean
+      port:
+        description: Configured SSH listening port (PORTSSH, defaults to 22)
+        example: 22
+        type: integer
+      running:
+        description: Whether sshd is currently running
+        example: true
+        type: boolean
+      timestamp:
+        type: string
+    type: object
+  dto.SSHSettingsUpdateRequest:
+    description: Partial update payload for persistent SSH configuration
+    properties:
+      enabled:
+        description: Persistently enable or disable SSH
+        example: true
+        type: boolean
+      port:
+        description: Target SSH port (1..65535)
+        example: 2222
         type: integer
     type: object
   dto.ServiceStatus:
@@ -5250,6 +6070,65 @@ definitions:
         example: 0
         type: integer
     type: object
+  dto.SystemBootInfo:
+    properties:
+      array_stopped:
+        example: false
+        type: boolean
+      boot_eligible:
+        description: Unraid 7.3+ var.ini internal-boot eligibility flags (omitted
+          on older releases).
+        example: true
+        type: boolean
+      boot_pool:
+        description: ZFS boot pool name when present
+        example: boot
+        type: string
+      boot_pool_type:
+        description: '"single", "mirror" when on a ZFS boot pool'
+        example: mirror
+        type: string
+      boot_size_default_mib:
+        example: 16384
+        type: integer
+      booted_from_flash_with_internal_boot_setup:
+        description: |-
+          True when booted from USB flash while another non-USB disk already carries
+          an internal-boot GPT partition layout.
+        example: false
+        type: boolean
+      candidate_drives:
+        description: Non-USB assignable candidate drives and aggregated human-readable
+          warnings.
+        items:
+          $ref: '#/definitions/dto.BootCandidateDrive'
+        type: array
+      device:
+        description: Backing device of the boot partition
+        example: sda1
+        type: string
+      device_type:
+        description: Current boot device fields (matching BootInfo).
+        example: usb
+        type: string
+      drive_warnings:
+        items:
+          type: string
+        type: array
+      enable_boot_transfer:
+        example: true
+        type: boolean
+      filesystem:
+        description: Boot partition filesystem
+        example: vfat
+        type: string
+      reserved_names:
+        items:
+          type: string
+        type: array
+      timestamp:
+        type: string
+    type: object
   dto.SystemInfo:
     properties:
       agent_version:
@@ -5261,6 +6140,18 @@ definitions:
       bios_version:
         example: "1.4"
         type: string
+      config_error:
+        example: ""
+        type: string
+      config_valid:
+        example: true
+        type: boolean
+      cpu_breakdown:
+        allOf:
+        - $ref: '#/definitions/dto.CPUBreakdown'
+        description: |-
+          CPUBreakdown is the /proc/stat CPU time state breakdown over the same
+          collection window as CPUUsage (omitted when unavailable).
       cpu_cores:
         example: 8
         type: integer
@@ -5270,6 +6161,13 @@ definitions:
       cpu_model:
         example: Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz
         type: string
+      cpu_packages:
+        description: |-
+          CPUPackages holds per-socket CPU package power and temperature readings
+          merged from Intel RAPL and hwmon/sensors (omitted when unavailable).
+        items:
+          $ref: '#/definitions/dto.CPUPackageInfo'
+        type: array
       cpu_per_core_usage:
         additionalProperties:
           format: float64
@@ -5358,6 +6256,10 @@ definitions:
         description: Convenience Memory Fields (MB)
         example: 21504
         type: number
+      safe_mode:
+        description: Boot & Configuration Health (from var.ini; omitted when unavailable)
+        example: false
+        type: boolean
       server_model:
         description: System Information
         example: Supermicro X11SCL-F
@@ -5366,6 +6268,9 @@ definitions:
         allOf:
         - $ref: '#/definitions/dto.SourceStatus'
         description: SourceStatus is non-nil when the data source is degraded or unavailable.
+      start_mode:
+        example: Normal
+        type: string
       swap_free_bytes:
         example: 7516192768
         type: integer
@@ -5418,6 +6323,55 @@ definitions:
       timezone:
         type: string
     type: object
+  dto.SystemTime:
+    description: System time, timezone, and NTP synchronization status
+    properties:
+      current_time:
+        description: Current server time in UTC RFC 3339 format
+        example: "2026-04-12T10:30:00Z"
+        type: string
+      ntp_running:
+        description: Whether ntpd or chronyd is currently running
+        example: true
+        type: boolean
+      ntp_servers:
+        description: Configured NTP servers (4 positional slots; "" for unused slots)
+        items:
+          type: string
+        type: array
+      time_zone:
+        description: Configured Unraid timezone (IANA identifier or "custom")
+        example: UTC
+        type: string
+      timestamp:
+        type: string
+      use_ntp:
+        description: Whether NTP synchronization is enabled
+        example: true
+        type: boolean
+    type: object
+  dto.SystemTimeUpdateRequest:
+    description: Partial update payload for persistent system time and NTP configuration
+    properties:
+      manual_date_time:
+        description: Manual local date/time (YYYY-MM-DD HH:mm:ss) when use_ntp is
+          false
+        example: "2026-04-12 10:30:00"
+        type: string
+      ntp_servers:
+        description: Up to 4 NTP server hostnames or IP addresses
+        items:
+          type: string
+        type: array
+      time_zone:
+        description: Target IANA timezone identifier
+        example: America/New_York
+        type: string
+      use_ntp:
+        description: Enable or disable NTP synchronization
+        example: true
+        type: boolean
+    type: object
   dto.TPMInfo:
     properties:
       manufacturer:
@@ -5456,6 +6410,63 @@ definitions:
       value_celsius:
         example: 45
         type: number
+    type: object
+  dto.TimezoneList:
+    description: List of selectable Unraid timezones
+    properties:
+      count:
+        example: 418
+        type: integer
+      timestamp:
+        type: string
+      timezones:
+        items:
+          $ref: '#/definitions/dto.TimezoneOption'
+        type: array
+    type: object
+  dto.TimezoneOption:
+    description: Selectable Unraid timezone option
+    properties:
+      label:
+        description: Human-readable display label
+        example: (UTC-05:00) Eastern Time
+        type: string
+      value:
+        description: IANA timezone identifier
+        example: America/New_York
+        type: string
+    type: object
+  dto.TokenInfo:
+    properties:
+      created_at:
+        type: string
+      domains:
+        items:
+          type: string
+        type: array
+      expires_at:
+        type: string
+      id:
+        type: string
+      last_used_at:
+        type: string
+      name:
+        type: string
+      prefix:
+        type: string
+      revoked:
+        type: boolean
+      role:
+        type: string
+    type: object
+  dto.TokenListResponse:
+    properties:
+      legacy_api_token_configured:
+        type: boolean
+      tokens:
+        items:
+          $ref: '#/definitions/dto.TokenInfo'
+        type: array
     type: object
   dto.TuningInfo:
     properties:
@@ -5503,6 +6514,156 @@ definitions:
         type: boolean
     required:
     - enabled
+    type: object
+  dto.UPSConfig:
+    description: Built-in Unraid apcupsd UPS configuration and daemon status
+    properties:
+      battery_level:
+        description: Battery charge percentage threshold to initiate shutdown (BATTERYLEVEL,
+          0-100)
+        example: 10
+        type: integer
+      custom_ups_cable:
+        description: Custom cable identifier when ups_cable is "custom" (CUSTOMUPSCABLE)
+        example: ""
+        type: string
+      device:
+        description: UPS device path or network target (DEVICE); empty when ups_type
+          is "usb"; pcnet passphrases and snmp community/v3 credentials are masked
+          as [REDACTED]
+        example: ""
+        type: string
+      enabled:
+        description: Whether apcupsd is persistently enabled (SERVICE="enable")
+        example: true
+        type: boolean
+      kill_ups:
+        description: Whether to turn off UPS after server shutdown (KILLUPS="yes"
+          and rc.6 killpower hook)
+        example: false
+        type: boolean
+      minutes:
+        description: Remaining runtime minutes threshold to initiate shutdown (MINUTES,
+          >= 0)
+        example: 10
+        type: integer
+      model_name:
+        description: Read-only UPS model name from apcupsd.conf or dynamix.apcupsd.cfg
+          (MODELNAME)
+        example: ""
+        type: string
+      net_server:
+        description: Read-only NIS network server setting from apcupsd.conf (NETSERVER)
+        example: "on"
+        type: string
+      nis_ip:
+        description: Read-only NIS listen IP from apcupsd.conf (NISIP)
+        example: 0.0.0.0
+        type: string
+      override_ups_capacity:
+        description: Manual nominal UPS capacity override in watts (OVERRIDE_UPS_CAPACITY);
+          null when not overridden
+        example: 1000
+        type: integer
+        x-nullable: true
+      running:
+        description: Whether apcupsd daemon is currently running
+        example: true
+        type: boolean
+      timeout:
+        description: Seconds on battery before initiating shutdown (TIMEOUT, 0 = disabled)
+        example: 0
+        type: integer
+      timestamp:
+        type: string
+      ups_cable:
+        description: UPS cable type (UPSCABLE)
+        enum:
+        - usb
+        - simple
+        - smart
+        - ether
+        - custom
+        example: usb
+        type: string
+      ups_name:
+        description: Read-only UPS name from apcupsd.conf (UPSNAME)
+        example: ""
+        type: string
+      ups_type:
+        description: UPS protocol/driver type (UPSTYPE)
+        enum:
+        - usb
+        - apcsmart
+        - net
+        - snmp
+        - dumb
+        - pcnet
+        - modbus
+        example: usb
+        type: string
+    type: object
+  dto.UPSConfigUpdateRequest:
+    description: Partial update payload for Unraid's built-in apcupsd UPS configuration
+    properties:
+      battery_level:
+        description: Battery charge percent threshold (0-100)
+        example: 10
+        type: integer
+      custom_ups_cable:
+        description: Custom cable string (required when ups_cable is "custom", max
+          40 chars)
+        example: 940-0625A
+        type: string
+      device:
+        description: UPS device path or network target (required unless ups_type is
+          "usb" or "modbus", cleared when ups_type == "usb")
+        example: ""
+        type: string
+      enabled:
+        description: Enable or disable apcupsd service
+        example: true
+        type: boolean
+      kill_ups:
+        description: Turn off UPS after server shutdown
+        example: false
+        type: boolean
+      minutes:
+        description: Remaining runtime minutes threshold (>= 0)
+        example: 10
+        type: integer
+      override_ups_capacity:
+        description: Override nominal UPS capacity in watts (>= 0); explicit null
+          clears override; omit to preserve
+        example: 1000
+        type: integer
+        x-nullable: true
+      timeout:
+        description: Seconds on battery before shutdown (>= 0; 0 disables)
+        example: 0
+        type: integer
+      ups_cable:
+        description: UPS cable type
+        enum:
+        - usb
+        - simple
+        - smart
+        - ether
+        - custom
+        example: usb
+        type: string
+      ups_type:
+        description: UPS protocol/driver type
+        enum:
+        - usb
+        - apcsmart
+        - net
+        - snmp
+        - dumb
+        - pcnet
+        - modbus
+        example: usb
+        type: string
     type: object
   dto.UPSStatus:
     properties:
@@ -5609,6 +6770,51 @@ definitions:
         example: 0
         type: integer
         x-nullable: true
+    type: object
+  dto.USBDevice:
+    properties:
+      bus:
+        example: 1
+        type: integer
+      class:
+        example: "00"
+        type: string
+      description:
+        example: SanDisk Corp. Cruzer Blade
+        type: string
+      device:
+        example: 2
+        type: integer
+      manufacturer:
+        example: SanDisk
+        type: string
+      max_power:
+        example: 200mA
+        type: string
+      product:
+        example: Cruzer Blade
+        type: string
+      product_id:
+        example: "5567"
+        type: string
+      speed:
+        example: "480"
+        type: string
+      vendor_id:
+        example: "0781"
+        type: string
+    type: object
+  dto.USBDeviceList:
+    properties:
+      count:
+        example: 2
+        type: integer
+      devices:
+        items:
+          $ref: '#/definitions/dto.USBDevice'
+        type: array
+      timestamp:
+        type: string
     type: object
   dto.UnassignedDevice:
     properties:
@@ -6119,6 +7325,21 @@ definitions:
       mode:
         example: rw
         type: string
+    type: object
+  dto.WarningsAndAlertsResponse:
+    properties:
+      count:
+        example: 3
+        type: integer
+      notifications:
+        items:
+          $ref: '#/definitions/dto.Notification'
+        type: array
+      timestamp:
+        type: string
+      total_unique:
+        example: 3
+        type: integer
     type: object
   dto.ZFSARCStats:
     properties:
@@ -7099,6 +8320,135 @@ paths:
       summary: Stop parity check
       tags:
       - Array
+  /array/slots/{slot}:
+    delete:
+      consumes:
+      - application/json
+      description: Clear a canonical Data or Parity array slot (e.g. disk1, parity,
+        parity2) via emhttpd while the array is STOPPED. Requires a verified bearer
+        API token even when ALLOW_UNAUTHENTICATED_WRITES is enabled.
+      parameters:
+      - description: Canonical Unraid array slot name (e.g. disk1, parity, parity2)
+        in: path
+        name: slot
+        required: true
+        type: string
+      - description: Optional unassign options (allow_parity required for Parity slots)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/dto.ArraySlotUnassignRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Verified cleared array slot
+          schema:
+            $ref: '#/definitions/dto.ArraySlotAssignmentResponse'
+        "400":
+          description: Invalid request payload or slot name
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Verified bearer API token required or read-only mode active
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "404":
+          description: Canonical array slot not found in disks.ini
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "409":
+          description: Array is not STOPPED, slot is non-array (Flash/Boot/Cache),
+            or Parity slot requires allow_parity=true
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "413":
+          description: Request body too large
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "502":
+          description: emhttpd rejected or failed to confirm slot unassignment
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: var.ini, disks.ini, or emhttpd socket unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: Unassign a disk from an array slot
+      tags:
+      - Array
+    put:
+      consumes:
+      - application/json
+      description: Assign a physical drive from live devs.ini to a canonical Data
+        or Parity array slot (e.g. disk1, parity, parity2) via emhttpd while the array
+        is STOPPED. Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES
+        is enabled.
+      parameters:
+      - description: Canonical Unraid array slot name (e.g. disk1, parity, parity2)
+        in: path
+        name: slot
+        required: true
+        type: string
+      - description: Array slot assignment payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.ArraySlotAssignRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Verified array slot assignment
+          schema:
+            $ref: '#/definitions/dto.ArraySlotAssignmentResponse'
+        "400":
+          description: Invalid request payload, slot name, or disk_id not present
+            in live devs.ini
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Verified bearer API token required or read-only mode active
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "404":
+          description: Canonical array slot not found in disks.ini
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "409":
+          description: Array is not STOPPED, slot is non-array (Flash/Boot/Cache),
+            slot is occupied without force=true, Parity slot requires allow_parity=true,
+            or a parity disk would be smaller than a data disk
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "413":
+          description: Request body too large
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "502":
+          description: emhttpd rejected or failed to confirm slot assignment
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: var.ini, disks.ini, devs.ini, or emhttpd socket unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: Assign an assignable disk to an array slot
+      tags:
+      - Array
   /array/start:
     post:
       description: Start the Unraid array
@@ -7133,6 +8483,158 @@ paths:
       summary: Stop array
       tags:
       - Array
+  /auth/me:
+    get:
+      description: Returns the effective authorization principal (ID, name, role,
+        optional operator domains, and legacy flag) for the presented bearer token.
+        Requires authentication; returns 401 Unauthorized when unauthenticated.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Authenticated principal information
+          schema:
+            $ref: '#/definitions/dto.AuthMeResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: Get current authenticated principal
+      tags:
+      - Authentication
+  /auth/tokens:
+    get:
+      description: Lists metadata for all managed API tokens along with whether the
+        legacy API_TOKEN is configured. Never returns plaintext secrets or SHA-256
+        hashes. Requires an admin bearer token.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Managed API token metadata list
+          schema:
+            $ref: '#/definitions/dto.TokenListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Admin bearer API token required
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: Token store not initialized
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: List managed API tokens
+      tags:
+      - Authentication
+    post:
+      consumes:
+      - application/json
+      description: Creates a new SHA-256 hashed managed API token with a role (read_only,
+        operator, or admin), optional operator domain allowlist, and optional future
+        expiration timestamp. Returns the plaintext uma_ token secret exactly once
+        with 201 Created. Requires an admin bearer token.
+      parameters:
+      - description: Scoped token specification
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.CreateTokenRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created token with one-time plaintext secret
+          schema:
+            $ref: '#/definitions/dto.CreateTokenResponse'
+        "400":
+          description: Invalid token request
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Admin bearer API token required
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "413":
+          description: Request body too large
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to persist API token
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: Token store not initialized
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: Create a scoped API token
+      tags:
+      - Authentication
+  /auth/tokens/{id}:
+    delete:
+      description: Revokes a managed API token by ID. Returns 404 Not Found if the
+        token ID is unknown and 409 Conflict if revoking it would remove the last
+        active non-expired admin token while no legacy API_TOKEN is configured. Requires
+        an admin bearer token.
+      parameters:
+      - description: Managed API token ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Token revoked successfully
+          schema:
+            $ref: '#/definitions/dto.RevokeTokenResponse'
+        "400":
+          description: Invalid token ID
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Admin bearer API token required
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "404":
+          description: Token not found
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "409":
+          description: Cannot revoke the last active admin token without legacy API_TOKEN
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to persist token revocation
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: Token store not initialized
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: Revoke a managed API token
+      tags:
+      - Authentication
   /capabilities:
     get:
       description: Read the capability snapshot for OS paths, binaries, and detected
@@ -7685,6 +9187,33 @@ paths:
       summary: Spin up a disk
       tags:
       - Disks
+  /disks/assignable:
+    get:
+      description: Read Unraid's native devs.ini to list unassigned physical drives
+        eligible for array or pool slot assignment, enriched with kernel-only lsblk
+        metadata without waking standby disks
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: List of assignable disks
+          schema:
+            $ref: '#/definitions/dto.AssignableDiskList'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Internal error reading assignable disks
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: Assignable disks source (devs.ini) unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: List assignable disks
+      tags:
+      - Disks
   /docker:
     get:
       description: Read information about all Docker containers including statistics
@@ -7732,16 +9261,17 @@ paths:
     post:
       consumes:
       - application/json
-      description: Enable or disable autostart for a Docker container. Uses the Unraid
-        autostart file (/var/lib/docker/unraid-autostart). The change persists across
-        reboots.
+      description: Enable or disable autostart for a Docker container with an optional
+        post-start wait delay (0..3600s). Uses the Unraid autostart file (/var/lib/docker/unraid-autostart).
+        When enabled=true and wait_seconds is omitted, preserves any existing wait
+        delay; passing wait_seconds=0 clears it.
       parameters:
       - description: Container ID or name
         in: path
         name: id
         required: true
         type: string
-      - description: Enabled flag
+      - description: Enabled flag and optional wait_seconds (0..3600)
         in: body
         name: request
         required: true
@@ -7755,7 +9285,12 @@ paths:
           schema:
             $ref: '#/definitions/dto.Response'
         "400":
-          description: Invalid container ID or request body
+          description: Invalid container reference, request body, or wait_seconds
+            out of range
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "404":
+          description: Container not found
           schema:
             $ref: '#/definitions/dto.Response'
         "500":
@@ -7891,6 +9426,67 @@ paths:
           schema:
             $ref: '#/definitions/dto.Response'
       summary: Get Docker container logs
+      tags:
+      - Docker
+  /docker/{id}/logs/stream:
+    get:
+      description: 'Streams an initial tail (?lines=0..500, default 50) followed by
+        live stdout/stderr (or TTY) log lines from a Docker container over Server-Sent
+        Events (text/event-stream). Supports optional ?since= and ?timestamps=true
+        query parameters, emits periodic heartbeat keepalives, truncates lines exceeding
+        64 KiB (truncated: true), and emits event: eof when the container log stream
+        ends.'
+      parameters:
+      - description: Container ID or name
+        in: path
+        name: id
+        required: true
+        type: string
+      - default: 50
+        description: Number of initial tail lines (0-500, default 50)
+        in: query
+        maximum: 500
+        minimum: 0
+        name: lines
+        type: integer
+      - description: Only logs since this timestamp (RFC3339/RFC3339Nano or non-negative
+          Unix seconds)
+        in: query
+        name: since
+        type: string
+      - description: Parse and include RFC3339Nano timestamps on each log event (true
+          or false)
+        in: query
+        name: timestamps
+        type: boolean
+      produces:
+      - text/event-stream
+      responses:
+        "200":
+          description: 'Server-Sent Events stream (event: log, heartbeat, eof, error)'
+          schema:
+            type: string
+        "400":
+          description: Invalid container reference or query parameter
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "404":
+          description: Container not found
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "429":
+          description: Maximum concurrent SSE log streams reached
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to open Docker container log stream
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Stream Docker container logs live via SSE
       tags:
       - Docker
   /docker/{id}/networks/attach:
@@ -8181,6 +9777,47 @@ paths:
       summary: Update a specific container
       tags:
       - Docker
+  /docker/autostart:
+    put:
+      consumes:
+      - application/json
+      description: 'Atomically validate and write Unraid''s Docker autostart file
+        (/var/lib/docker/unraid-autostart) in the exact requested order with optional
+        per-container wait delays (0..3600s; an omitted wait_seconds preserves the
+        existing delay). The list replaces the whole autostart configuration: containers
+        it does not name stop autostarting and are returned in removed. Removes the
+        autostart file cleanly when zero entries have auto_start=true. Does not modify
+        WebGUI userprefs.cfg.'
+      parameters:
+      - description: Ordered list of container autostart entries
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.DockerAutostartOrderRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Autostart order updated (data contains DockerAutostartOrderResult)
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "400":
+          description: Invalid request body, empty/invalid/duplicate container ref,
+            or wait_seconds out of range
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "404":
+          description: One or more containers not found
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to update autostart order
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Configure Docker autostart order and wait delays
+      tags:
+      - Docker
   /docker/networks:
     get:
       description: Serves the cached Docker network list. Returns an empty list when
@@ -8231,6 +9868,48 @@ paths:
           schema:
             $ref: '#/definitions/dto.Response'
       summary: Get Docker aggregate statistics
+      tags:
+      - Docker
+  /docker/update:
+    post:
+      consumes:
+      - application/json
+      description: Validate 1-100 container references up front, deduplicate repeated
+        entries while preserving order, clear HTTP read/write deadlines for long image
+        pulls, and sequentially update each container with continue-on-error semantics.
+        Triggers one coalesced Docker and update-status refresh at completion.
+      parameters:
+      - description: Selected containers to update and optional force flag
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.ContainerBatchUpdateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Selective batch update results
+          schema:
+            $ref: '#/definitions/dto.ContainerBulkUpdateResult'
+        "400":
+          description: Invalid JSON body, empty or >100 container list, or invalid
+            container reference
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Write access disabled by network write lock
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to update containers
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Update a selected subset of containers
       tags:
       - Docker
   /docker/update-all:
@@ -8634,6 +10313,85 @@ paths:
       summary: Get memory device information
       tags:
       - Hardware
+  /hardware/pci:
+    get:
+      description: Read host PCI devices directly from sysfs including IOMMU group,
+        active kernel driver, live VFIO binding state, and Unraid vfio-pci.cfg configuration,
+        optionally enriched with lspci friendly names
+      parameters:
+      - description: When true, return only VFIO-bound or VFIO-configured PCI devices
+        in: query
+        name: vfio_only
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: List of host PCI devices
+          schema:
+            $ref: '#/definitions/dto.PCIDeviceList'
+        "400":
+          description: Invalid vfio_only query parameter
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "408":
+          description: Request canceled
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Internal error reading PCI devices
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: PCI sysfs inventory source unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "504":
+          description: Request timed out
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: List host PCI devices
+      tags:
+      - Hardware
+  /hardware/usb:
+    get:
+      description: Read attached host USB devices directly from sysfs (excluding interface
+        sub-entries and omitting USB serial numbers for privacy), optionally enriched
+        with lsusb descriptions
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: List of attached host USB devices
+          schema:
+            $ref: '#/definitions/dto.USBDeviceList'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "408":
+          description: Request canceled
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Internal error reading USB devices
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: USB sysfs inventory source unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "504":
+          description: Request timed out
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: List host USB devices
+      tags:
+      - Hardware
   /health:
     get:
       description: Check if the API server is running and healthy
@@ -8902,6 +10660,57 @@ paths:
       summary: Get specific log file
       tags:
       - Logs
+  /logs/{filename}/stream:
+    get:
+      description: 'Streams an initial tail (?lines=0..500, default 50) followed by
+        live appended lines from an allowlisted Unraid system or plugin log file over
+        Server-Sent Events (text/event-stream). Emits periodic heartbeat keepalives,
+        truncates lines exceeding 64 KiB (truncated: true), and detects file truncation
+        or rename rotation (emitting event: rotated).'
+      parameters:
+      - description: Log filename from the known-logs allowlist
+        in: path
+        name: filename
+        required: true
+        type: string
+      - default: 50
+        description: Number of initial tail lines (0-500, default 50)
+        in: query
+        maximum: 500
+        minimum: 0
+        name: lines
+        type: integer
+      produces:
+      - text/event-stream
+      responses:
+        "200":
+          description: 'Server-Sent Events stream (event: log, heartbeat, rotated,
+            error)'
+          schema:
+            type: string
+        "400":
+          description: Invalid filename, query parameter, or non-regular file
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "404":
+          description: Log file not found
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "429":
+          description: Maximum concurrent SSE log streams reached
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to open log file
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Stream a system log file live via SSE
+      tags:
+      - Logs
   /mcp/tool-policy:
     get:
       description: Get the catalog of MCP tools and their configured/effective access
@@ -9030,6 +10839,10 @@ paths:
           description: Invalid request
           schema:
             $ref: '#/definitions/dto.Response'
+        "403":
+          description: Command topics require the admin role
+          schema:
+            $ref: '#/definitions/dto.Response'
         "500":
           description: Failed to publish
           schema:
@@ -9141,9 +10954,9 @@ paths:
   /notifications:
     get:
       description: Read all notifications with overview counts, optionally filtered
-        by importance
+        by importance ("normal" and "info" are normalized equivalently)
       parameters:
-      - description: Filter by importance level (alert, warning, normal)
+      - description: Filter by importance level (alert, warning, info, normal)
         in: query
         name: importance
         type: string
@@ -9160,46 +10973,44 @@ paths:
     post:
       consumes:
       - application/json
-      description: Create a new system notification
+      description: Create a new system notification, optionally deduplicating against
+        live unread notifications when if_unique is true
       parameters:
       - description: Notification data
         in: body
         name: notification
         required: true
         schema:
-          properties:
-            description:
-              type: string
-            importance:
-              type: string
-            link:
-              type: string
-            subject:
-              type: string
-            title:
-              type: string
-          type: object
+          $ref: '#/definitions/dto.NotificationCreateRequest'
       produces:
       - application/json
       responses:
+        "200":
+          description: Duplicate unread notification suppressed (if_unique=true)
+          schema:
+            $ref: '#/definitions/dto.NotificationCreateResponse'
         "201":
           description: Notification created
           schema:
-            additionalProperties:
-              type: string
-            type: object
+            $ref: '#/definitions/dto.NotificationCreateResponse'
         "400":
           description: Invalid request
           schema:
-            additionalProperties:
-              type: string
-            type: object
-        "500":
-          description: Failed to create notification
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network write lock active
           schema:
             additionalProperties:
               type: string
             type: object
+        "413":
+          description: Request body too large
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to create notification
+          schema:
+            $ref: '#/definitions/dto.Response'
       summary: Create notification
       tags:
       - Notifications
@@ -9225,12 +11036,20 @@ paths:
             additionalProperties:
               type: string
             type: object
-        "500":
-          description: Failed to delete
+        "400":
+          description: Invalid notification ID
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network write lock active
           schema:
             additionalProperties:
               type: string
             type: object
+        "500":
+          description: Failed to delete
+          schema:
+            $ref: '#/definitions/dto.Response'
       summary: Delete notification
       tags:
       - Notifications
@@ -9252,9 +11071,7 @@ paths:
         "404":
           description: Notification not found
           schema:
-            additionalProperties:
-              type: string
-            type: object
+            $ref: '#/definitions/dto.Response'
       summary: Get notification by ID
       tags:
       - Notifications
@@ -9276,12 +11093,20 @@ paths:
             additionalProperties:
               type: string
             type: object
-        "500":
-          description: Failed to archive
+        "400":
+          description: Invalid notification ID
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network write lock active
           schema:
             additionalProperties:
               type: string
             type: object
+        "500":
+          description: Failed to archive
+          schema:
+            $ref: '#/definitions/dto.Response'
       summary: Archive notification
       tags:
       - Notifications
@@ -9303,16 +11128,51 @@ paths:
             additionalProperties:
               type: string
             type: object
-        "500":
-          description: Failed to unarchive
+        "400":
+          description: Invalid notification ID
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network write lock active
           schema:
             additionalProperties:
               type: string
             type: object
+        "409":
+          description: Unread notification already exists
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to unarchive
+          schema:
+            $ref: '#/definitions/dto.Response'
       summary: Unarchive notification
       tags:
       - Notifications
   /notifications/archive:
+    delete:
+      description: Delete all archived .notify files while preserving the archive
+        directory, subdirectories, and non-.notify files
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Archived notifications purged
+          schema:
+            $ref: '#/definitions/dto.NotificationBulkResponse'
+        "403":
+          description: Network write lock active
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Failed to purge archived notifications
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Purge archived notifications
+      tags:
+      - Notifications
     get:
       description: Read only archived notifications
       produces:
@@ -9328,23 +11188,83 @@ paths:
       - Notifications
   /notifications/archive/all:
     post:
-      description: Archive all unread notifications
+      consumes:
+      - application/json
+      description: Archive all unread notifications, optionally filtered by importance
+        ("normal" and "info" are normalized equivalently)
+      parameters:
+      - description: Filter by importance level (alert, warning, info, normal)
+        in: query
+        name: importance
+        type: string
+      - description: Optional importance filter
+        in: body
+        name: filter
+        schema:
+          $ref: '#/definitions/dto.NotificationBulkFilterRequest'
       produces:
       - application/json
       responses:
         "200":
-          description: All notifications archived
+          description: All matching notifications archived
+          schema:
+            $ref: '#/definitions/dto.NotificationBulkResponse'
+        "400":
+          description: Invalid or conflicting importance filter
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network write lock active
           schema:
             additionalProperties:
               type: string
             type: object
         "500":
-          description: Failed to archive
+          description: Failed to archive notifications
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Archive all notifications
+      tags:
+      - Notifications
+  /notifications/archive/batch:
+    post:
+      consumes:
+      - application/json
+      description: Validate all notification IDs upfront (1-200 items), deduplicate
+        preserving order, and archive each unread notification continue-on-error
+      parameters:
+      - description: Notification IDs to archive
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.NotificationBatchRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Batch archive results
+          schema:
+            $ref: '#/definitions/dto.NotificationBatchResponse'
+        "400":
+          description: Invalid request or invalid notification ID
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network write lock active
           schema:
             additionalProperties:
               type: string
             type: object
-      summary: Archive all notifications
+        "413":
+          description: Request body too large
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to archive notification batch
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Archive a batch of notifications
       tags:
       - Notifications
   /notifications/overview:
@@ -9360,6 +11280,88 @@ paths:
       summary: Get notification counts
       tags:
       - Notifications
+  /notifications/unarchive/all:
+    post:
+      consumes:
+      - application/json
+      description: Unarchive all archived notifications, optionally filtered by importance,
+        skipping creation-time archive copies whose ID still exists in unread
+      parameters:
+      - description: Filter by importance level (alert, warning, info, normal)
+        in: query
+        name: importance
+        type: string
+      - description: Optional importance filter
+        in: body
+        name: filter
+        schema:
+          $ref: '#/definitions/dto.NotificationBulkFilterRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: All matching archived notifications processed
+          schema:
+            $ref: '#/definitions/dto.NotificationBulkResponse'
+        "400":
+          description: Invalid or conflicting importance filter
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network write lock active
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Failed to unarchive notifications
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Unarchive all notifications
+      tags:
+      - Notifications
+  /notifications/unarchive/batch:
+    post:
+      consumes:
+      - application/json
+      description: Validate all notification IDs upfront (1-200 items), deduplicate
+        preserving order, and unarchive each archived notification continue-on-error
+        without overwriting existing unread files
+      parameters:
+      - description: Notification IDs to unarchive
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.NotificationBatchRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Batch unarchive results
+          schema:
+            $ref: '#/definitions/dto.NotificationBatchResponse'
+        "400":
+          description: Invalid request or invalid notification ID
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network write lock active
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "413":
+          description: Request body too large
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to unarchive notification batch
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Unarchive a batch of notifications
+      tags:
+      - Notifications
   /notifications/unread:
     get:
       description: Read only unread notifications
@@ -9372,6 +11374,29 @@ paths:
             additionalProperties: true
             type: object
       summary: Get unread notifications
+      tags:
+      - Notifications
+  /notifications/warnings-and-alerts:
+    get:
+      description: Read deduplicated unread warning and alert notifications ordered
+        newest-first
+      parameters:
+      - description: Maximum notifications to return (1-200, default 50)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Deduplicated unread warnings and alerts
+          schema:
+            $ref: '#/definitions/dto.WarningsAndAlertsResponse'
+        "400":
+          description: Invalid limit parameter
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Get deduplicated unread warnings and alerts
       tags:
       - Notifications
   /nut:
@@ -9418,6 +11443,106 @@ paths:
       summary: Get installed plugins list
       tags:
       - Plugins
+  /plugins/{name}:
+    delete:
+      description: Resolve an installed user plugin by manifest name, runtime .plg
+        symlink filename, or stem and start an asynchronous removal, which cannot
+        be cancelled once it is running. Protected plugins return 409 Conflict directing
+        the operator to Unraid's Plugin Manager. Requires a verified bearer API token
+        even when ALLOW_UNAUTHENTICATED_WRITES is enabled.
+      parameters:
+      - description: Installed plugin manifest name, .plg filename, or stem
+        in: path
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Plugin removal operation started
+          schema:
+            $ref: '#/definitions/dto.PluginOperationAccepted'
+        "400":
+          description: Invalid plugin name
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "401":
+          description: Verified bearer API token required
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "403":
+          description: Read-only mode or network write lock active
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "404":
+          description: Installed plugin not found
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "409":
+          description: Protected plugin or another operation is running
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Remove an installed Unraid .plg plugin
+      tags:
+      - Plugins
+  /plugins/{name}/update:
+    post:
+      consumes:
+      - application/json
+      description: Resolve an installed user plugin by manifest name, runtime .plg
+        symlink filename, or stem and start an asynchronous update. Runs a plugin
+        check first when no newer version is cached; a plugin that is already up to
+        date finishes as succeeded. Protected plugins and plugins with update_incompatible
+        status return 409 Conflict; plugins with validation_failed status return 409
+        Conflict unless force is true. Requires a verified bearer API token even when
+        ALLOW_UNAUTHENTICATED_WRITES is enabled.
+      parameters:
+      - description: Installed plugin manifest name, .plg filename, or stem
+        in: path
+        name: name
+        required: true
+        type: string
+      - description: Optional plugin update options
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/dto.PluginUpdateRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Plugin update operation started
+          schema:
+            $ref: '#/definitions/dto.PluginOperationAccepted'
+        "400":
+          description: Invalid plugin name or malformed JSON body
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "401":
+          description: Verified bearer API token required
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "403":
+          description: Read-only mode or network write lock active
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "404":
+          description: Installed plugin not found
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "409":
+          description: Protected plugin, blocked update status, or another operation
+            is running
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update an installed Unraid .plg plugin
+      tags:
+      - Plugins
   /plugins/check-updates:
     get:
       description: Serves the cached plugin update result. Returns an empty result
@@ -9430,6 +11555,163 @@ paths:
           schema:
             $ref: '#/definitions/dto.PluginList'
       summary: Get cached plugin update status
+      tags:
+      - Plugins
+  /plugins/install:
+    post:
+      consumes:
+      - application/json
+      description: Validate an HTTPS .plg URL and start an asynchronous plugin installation.
+        Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES
+        is enabled.
+      parameters:
+      - description: Plugin install request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.PluginInstallRequest'
+      produces:
+      - application/json
+      responses:
+        "202":
+          description: Plugin install operation started
+          schema:
+            $ref: '#/definitions/dto.PluginOperationAccepted'
+        "400":
+          description: Invalid request or .plg URL
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "401":
+          description: Verified bearer API token required
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "403":
+          description: Read-only mode or network write lock active
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "409":
+          description: Plugin already installed, protected, or another operation is
+            running
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Install an Unraid .plg plugin
+      tags:
+      - Plugins
+  /plugins/operations:
+    get:
+      description: Return active and recently completed in-memory plugin lifecycle
+        operations (newest first).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Tracked plugin operations
+          schema:
+            $ref: '#/definitions/dto.PluginOperationList'
+      summary: List plugin lifecycle operations
+      tags:
+      - Plugins
+  /plugins/operations/{id}:
+    get:
+      description: Return status, timestamps, bounded output lines, and any batch
+        results for one tracked plugin operation.
+      parameters:
+      - description: Plugin operation ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Plugin operation details
+          schema:
+            $ref: '#/definitions/dto.PluginOperation'
+        "404":
+          description: Operation not found or expired
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+      summary: Get a plugin lifecycle operation
+      tags:
+      - Plugins
+  /plugins/operations/{id}/cancel:
+    post:
+      description: Cancel an active plugin operation and terminate its child process
+        group. A removal can only be cancelled while it is queued; once it is running
+        the request returns 409 Conflict. Requires a verified bearer API token even
+        when ALLOW_UNAUTHENTICATED_WRITES is enabled.
+      parameters:
+      - description: Plugin operation ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Cancellation requested
+          schema:
+            $ref: '#/definitions/dto.PluginOperation'
+        "401":
+          description: Verified bearer API token required
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "403":
+          description: Read-only mode or network write lock active
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "404":
+          description: Operation not found or expired
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "409":
+          description: Operation is not running or is a removal already in progress
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Cancel a running plugin lifecycle operation
+      tags:
+      - Plugins
+  /plugins/update-all:
+    post:
+      description: Inspect installed plugins and sequentially update all plugins with
+        update_available status in one tracked asynchronous operation, automatically
+        skipping protected plugins, incompatible updates, and validation-failed candidates.
+        Returns 200 OK without starting an operation when zero plugins are eligible.
+        Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES
+        is enabled.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: No eligible plugin updates available
+          schema:
+            $ref: '#/definitions/dto.PluginUpdateAllResponse'
+        "202":
+          description: Batch plugin update operation started
+          schema:
+            $ref: '#/definitions/dto.PluginOperationAccepted'
+        "401":
+          description: Verified bearer API token required
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "403":
+          description: Read-only mode or network write lock active
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+        "409":
+          description: Another plugin operation is already in progress
+          schema:
+            $ref: '#/definitions/dto.PluginOperationErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update all eligible Unraid plugins
       tags:
       - Plugins
   /plugins/updates/refresh:
@@ -9710,6 +11992,73 @@ paths:
       summary: Get Docker and VM service enabled status
       tags:
       - Configuration
+  /settings/ssh:
+    get:
+      description: Read persistent SSH enabled state, configured port, and live sshd
+        daemon status from runtime state with boot config fallback
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Persistent SSH configuration and sshd status
+          schema:
+            $ref: '#/definitions/dto.SSHSettings'
+        "503":
+          description: SSH configuration unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Get persistent SSH configuration
+      tags:
+      - Configuration
+    put:
+      consumes:
+      - application/json
+      description: Apply a partial persistent update to SSH enabled state or listening
+        port via emhttpd while preserving Management Access settings
+      parameters:
+      - description: Partial SSH configuration update payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.SSHSettingsUpdateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Updated SSH configuration and sshd status
+          schema:
+            $ref: '#/definitions/dto.SSHSettings'
+        "400":
+          description: Invalid request payload
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network writes locked
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "409":
+          description: SSH port collides with active Management Access or Management
+            Agent port
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "502":
+          description: emhttpd rejected or failed to confirm update
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: emhttpd or Management Access runtime baseline unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: Update persistent SSH configuration
+      tags:
+      - Configuration
   /settings/system:
     get:
       description: Read Unraid system settings
@@ -9754,6 +12103,153 @@ paths:
           schema:
             $ref: '#/definitions/dto.Response'
       summary: Update system settings
+      tags:
+      - Configuration
+  /settings/time:
+    get:
+      description: Read current UTC time, configured Unraid timezone, NTP enabled/running
+        state, and four positional NTP server slots
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: System time and NTP settings
+          schema:
+            $ref: '#/definitions/dto.SystemTime'
+        "503":
+          description: System time state unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Get system time and NTP configuration
+      tags:
+      - Configuration
+    put:
+      consumes:
+      - application/json
+      description: Apply a partial persistent update to timezone, NTP synchronization,
+        NTP server slots, or manual date/time via emhttpd
+      parameters:
+      - description: Partial system time update payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.SystemTimeUpdateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Updated system time and NTP settings
+          schema:
+            $ref: '#/definitions/dto.SystemTime'
+        "400":
+          description: Invalid request payload
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network writes locked
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "502":
+          description: emhttpd rejected or failed to confirm update
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: emhttpd or runtime state unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: Update persistent system time and NTP configuration
+      tags:
+      - Configuration
+  /settings/timezones:
+    get:
+      description: Parse Unraid's system timezone table into IANA identifiers and
+        display labels
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Selectable Unraid timezones
+          schema:
+            $ref: '#/definitions/dto.TimezoneList'
+        "503":
+          description: Timezone table unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: List selectable Unraid timezones
+      tags:
+      - Configuration
+  /settings/ups:
+    get:
+      description: Read Unraid's built-in apcupsd UPS configuration by merging dynamix.apcupsd.cfg,
+        apcupsd.conf, Unraid defaults, and live daemon status
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Built-in apcupsd UPS configuration and live status
+          schema:
+            $ref: '#/definitions/dto.UPSConfig'
+        "500":
+          description: Internal error reading UPS configuration
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: apcupsd configuration unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Get built-in apcupsd UPS configuration
+      tags:
+      - Configuration
+    put:
+      consumes:
+      - application/json
+      description: Apply a partial persistent update to Unraid's built-in apcupsd
+        configuration (apcupsd.conf, dynamix.apcupsd.cfg, rc.6 killpower hook, and
+        rc.apcupsd service) with automatic transactional rollback on failure
+      parameters:
+      - description: Partial apcupsd UPS configuration update payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.UPSConfigUpdateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Updated apcupsd UPS configuration and live status
+          schema:
+            $ref: '#/definitions/dto.UPSConfig'
+        "400":
+          description: Invalid request payload or validation failure
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Network writes locked
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to apply configuration (includes rollback outcome)
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: apcupsd configuration or init script unavailable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: Update built-in apcupsd UPS configuration
       tags:
       - Configuration
   /settings/vm:
@@ -9881,6 +12377,38 @@ paths:
       summary: Get system information
       tags:
       - System
+  /system/boot:
+    get:
+      description: Read current boot device details, Unraid 7.3+ internal-boot eligibility
+        flags from var.ini, flash-with-internal-boot-setup detection, and non-USB
+        assignable candidate drive warnings. Strictly read-only and degrades gracefully
+        on older Unraid releases.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: System boot and internal-boot eligibility information
+          schema:
+            $ref: '#/definitions/dto.SystemBootInfo'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "408":
+          description: Request canceled
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Internal error reading system boot information
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "504":
+          description: Request timed out
+          schema:
+            $ref: '#/definitions/dto.Response'
+      summary: Get system boot and internal-boot eligibility info
+      tags:
+      - System
   /system/flash:
     get:
       description: Read health information for the USB flash boot drive
@@ -9896,6 +12424,119 @@ paths:
           schema:
             $ref: '#/definitions/dto.Response'
       summary: Get USB flash drive health
+      tags:
+      - System
+  /system/flash/backup:
+    get:
+      description: Streams a freshly built pure-Go ZIP archive of /boot directly to
+        the authenticated caller without staging temporary files in RAM or on disk.
+        Excludes Unraid's native top-level skip list (prev, previous, System Volume
+        Information, macOS/Trash metadata, and stray *-boot-backup-*.zip files) and
+        skips symlinks and non-regular files. Requires a verified bearer API token
+        even when ALLOW_UNAUTHENTICATED_WRITES is enabled; allowed in read-only mode
+        when bearer-authenticated.
+      parameters:
+      - default: 6
+        description: ZIP compression level (0 = store, 1-9 = deflate, default 6)
+        in: query
+        maximum: 9
+        minimum: 0
+        name: level
+        type: integer
+      produces:
+      - application/zip
+      responses:
+        "200":
+          description: ZIP archive of /boot (binary stream)
+          schema:
+            type: string
+        "400":
+          description: Invalid compression level query parameter
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Verified bearer API token required
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "409":
+          description: Another flash backup is already in progress
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to stream flash backup archive
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: Unraid /boot directory is missing or unreadable
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: Stream a ZIP backup of the Unraid USB flash drive
+      tags:
+      - System
+    post:
+      consumes:
+      - application/json
+      description: Creates a pure-Go ZIP archive of /boot and atomically saves it
+        with 0600 permissions inside a validated existing directory strictly under
+        /mnt/. Verifies available destination space is at least 1.5x the included
+        /boot size before writing and returns archive metadata with SHA-256 digest.
+        Requires a verified bearer API token even when ALLOW_UNAUTHENTICATED_WRITES
+        is enabled and is disabled in read-only mode.
+      parameters:
+      - description: Flash backup destination and optional compression level
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/dto.FlashBackupRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Saved flash backup archive metadata
+          schema:
+            $ref: '#/definitions/dto.FlashBackupResponse'
+        "400":
+          description: Invalid request payload, destination_dir, or compression_level
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "403":
+          description: Verified bearer API token required or read-only mode active
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "409":
+          description: Another flash backup is already in progress
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "413":
+          description: Request body too large
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "500":
+          description: Failed to create flash backup archive
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "503":
+          description: Unraid /boot directory is missing or unreadable
+          schema:
+            $ref: '#/definitions/dto.Response'
+        "507":
+          description: Insufficient storage space at destination directory
+          schema:
+            $ref: '#/definitions/dto.Response'
+      security:
+      - BearerAuth: []
+      summary: Atomically save a ZIP backup of the Unraid USB flash drive locally
       tags:
       - System
   /system/reboot:
@@ -10855,9 +13496,11 @@ schemes:
 - https
 securityDefinitions:
   BearerAuth:
-    description: Bearer authentication is optional. To require it, set API_TOKEN.
-      Send "Bearer <token>" on each protected request. The agent keeps /api/v1/health
-      and /swagger/ open.
+    description: Bearer authentication activates when legacy API_TOKEN is set or at
+      least one active managed API token (uma_*) exists in tokens.json. Send "Bearer
+      <token>" on each protected request. Legacy API_TOKEN grants implicit admin access;
+      managed tokens enforce read_only, operator (with optional domain allowlist),
+      or admin roles. The agent keeps /api/v1/health and /swagger/ open.
     in: header
     name: Authorization
     type: apiKey
@@ -10908,3 +13551,6 @@ tags:
 - description: System tuning endpoints (turbo boost, disk cache, inotify, NIC offloads,
     ring buffers)
   name: Tuning
+- description: Scoped multi-key API token management and current principal inspection
+    (read_only, operator, admin)
+  name: Authentication

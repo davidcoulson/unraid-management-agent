@@ -131,7 +131,7 @@ All MCP HTTP routes return `404 Not Found` when `mcp_enabled` is false. See
 
 #### Option 2: Standard Bearer Token Header (`Authorization: Bearer <token>`)
 
-Clients can send `Authorization: Bearer <API_TOKEN>` to `/mcp` or `/mcp-stateless`.
+Clients can send `Authorization: Bearer <token>` — using either the legacy `API_TOKEN` or a scoped managed API token (`uma_...`) — to `/mcp` or `/mcp-stateless`.
 This example uses the stateful route:
 
 ```json
@@ -143,6 +143,17 @@ This example uses the stateful route:
 }
 ```
 
+##### Scoped Token Enforcement over HTTP MCP
+
+When an HTTP MCP client authenticates with a managed scoped token (`/mcp` or `/mcp-stateless`), the MCP server enforces the token's role and optional domain allowlist per message alongside global MCP read-only mode, the dynamic network write lock, and per-tool policies (composed as the **most-restrictive intersection**):
+
+- **`read_only` tokens:** `tools/list` filters out all write and admin tools, and `get_user_script` (retaining monitoring tools plus the dual-mode `system_health_report` and `run_runbook` tools for read/dry-run use). `tools/call` rejects write/admin tools and rejects `confirm=true` action execution in `system_health_report` and `run_runbook` with a permission error — even if a per-tool policy is set to `allow`.
+- **`operator` tokens:** `tools/list` and `tools/call` enforce the token's optional `domains` allowlist (empty = all 15 canonical operator domains; non-empty = only matching domains; confirmed `system_health_report` and `run_runbook` execution requires the target action or runbook's canonical domain — e.g. `docker` or `vm` — or `system` when no specific domain applies). Delegated automation tools also enforce target domain scopes (failing closed to `admin` for unknown actions/tools): alert `action://` channels in `create_alert_rule`/`enable_alert_template` require `docker` or `vm`, watchdog `on_fail` actions (e.g. `restart_container:*`) in `create_health_check`/`run_health_check` require `docker`, and embedded agent tools (`agent_start_session`, `agent_send_message`, `agent_approve_action`, `agent_confirm_preference`) bind and enforce the caller's token scope for every mutating agent tool and `auto_approve_tool` preference. `operator` tokens are always blocked from `admin`-only MCP tools (`install_plugin`, `update_plugin`, `update_all_plugins`, `remove_plugin`, `cancel_plugin_operation`, and `backup_flash_drive`).
+- **`admin` tokens and legacy `API_TOKEN`:** Retain full access to all registered MCP tools, still subject to global `--read-only` mode and per-tool policies (`hidden`, `read_only`, `ask`, `allow`).
+- **`MCP_CONNECT_SECRET` (`/mcp/<secret>`):** Continues working per ADR 0005 on its MCP path only (never accepted on REST `/api/v1/*`) and respects global read-only mode and per-tool policies.
+- **No token-CRUD MCP tools:** Creating, listing, and revoking API tokens is strictly **REST-only** (`/api/v1/auth/tokens*`); zero MCP tools exist for API token management.
+- **Dynamic network write lock & mDNS auth advertisement:** Creating, revoking, or expiring managed tokens updates both the HTTP MCP network write lock and the mDNS `mcp_auth=bearer|none` TXT record dynamically without restarting the daemon.
+
 For stdio-only clients (such as Claude Desktop without native remote URL config), `mcp-remote` can connect to either `/mcp/<connect-secret>` or `/mcp` with `--header`:
 
 ```json
@@ -152,22 +163,25 @@ For stdio-only clients (such as Claude Desktop without native remote URL config)
 }
 ```
 
-The STDIO transport (`mcp-stdio`) does not go through the HTTP server, so no token is needed.
+The STDIO transport (`mcp-stdio`) does not go through the HTTP server, so no token is needed and local-admin access is preserved per ADR 0005 (still governed by `--read-only` and per-tool policies).
 
-## Available Tools (126 total)
+## Available Tools (163 total)
 
 ### System Monitoring Tools
 
-| Tool                      | Description                                                                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `get_system_info`         | System information including hostname, CPU, RAM, temperatures, and uptime                               |
-| `run_self_test`           | OS-resilience self-test: Unraid version, overall data-source health, capabilities, per-subsystem status |
-| `get_array_status`        | Array state, capacity, parity information, and disk assignments                                         |
-| `get_hardware_info`       | Motherboard, CPU, and memory details from DMI/SMBIOS                                                    |
-| `get_registration`        | Unraid license and registration information                                                             |
-| `get_health_status`       | Overall system health status                                                                            |
-| `get_diagnostic_summary`  | Comprehensive diagnostic summary including all subsystems                                               |
-| `get_network_access_urls` | All available access URLs (LAN, WAN, mDNS, IPv6)                                                        |
+| Tool                      | Description                                                                                                           |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `get_system_info`         | System information including hostname, CPU (with state breakdown & per-package power/temp), RAM, temps, and uptime    |
+| `run_self_test`           | OS-resilience self-test: Unraid version, overall data-source health, capabilities, per-subsystem status               |
+| `get_array_status`        | Array state, capacity, parity information, and disk assignments                                                       |
+| `get_hardware_info`       | Motherboard, CPU, and memory details from DMI/SMBIOS                                                                  |
+| `get_pci_devices`         | Host PCI devices from sysfs with IOMMU groups, active driver, VFIO status (`vfio_only` filter), and `lspci` names     |
+| `get_usb_devices`         | Attached host USB devices from sysfs enriched with `lsusb` descriptions (USB serial numbers excluded for privacy)     |
+| `get_boot_info`           | Current boot device, Unraid 7.3+ internal-boot eligibility flags from `var.ini`, and non-USB candidate drive warnings |
+| `get_registration`        | Unraid license and registration information                                                                           |
+| `get_health_status`       | Overall system health status                                                                                          |
+| `get_diagnostic_summary`  | Comprehensive diagnostic summary including all subsystems                                                             |
+| `get_network_access_urls` | All available access URLs (LAN, WAN, mDNS, IPv6)                                                                      |
 
 #### Disk counts in health summaries
 
@@ -191,14 +205,17 @@ Thus, the sum of the counts can be less than the number of disk entries.
 
 ### Disk & Storage Tools
 
-| Tool                     | Description                                                |
-| ------------------------ | ---------------------------------------------------------- |
-| `list_disks`             | All disks with health status, optionally with SMART data   |
-| `get_disk_info`          | Detailed information about a specific disk including SMART |
-| `list_shares`            | All network shares with settings and usage                 |
-| `get_share_config`       | Detailed configuration for a specific share                |
-| `get_unassigned_devices` | Unassigned devices (non-array disks, USB drives)           |
-| `get_disk_settings`      | Disk configuration settings                                |
+| Tool                     | Description                                                                                                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list_disks`             | All disks with health status, SMART data, and kernel-only metadata (`firmware_revision`, `interface_type`, `bytes_per_sector`, `partitions`)                                   |
+| `get_disk_info`          | Detailed information about a specific disk including SMART data and kernel-only hardware/partition metadata                                                                    |
+| `get_assignable_disks`   | Physical drives reported in Unraid's native `devs.ini` as eligible for array or pool slot assignment (enriched with kernel-only `lsblk` metadata without waking standby disks) |
+| `list_shares`            | All network shares with settings and usage                                                                                                                                     |
+| `get_share_config`       | Detailed configuration for a specific share                                                                                                                                    |
+| `get_unassigned_devices` | Unassigned devices (non-array disks, USB drives)                                                                                                                               |
+| `get_disk_settings`      | Disk configuration settings                                                                                                                                                    |
+
+> **Note:** Array slot assignment (`PUT`/`DELETE /api/v1/array/slots/{slot}`) is intentionally guarded and **REST-only** (requiring a verified bearer API token even when `ALLOW_UNAUTHENTICATED_WRITES=true`); no array slot-assignment write tool is exposed over MCP.
 
 ### ZFS Tools
 
@@ -211,20 +228,20 @@ Thus, the sum of the counts can be less than the number of disk entries.
 
 ### Docker Tools
 
-| Tool                        | Description                                                                                                                                                                                                                                                    |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_containers`           | Docker containers, optionally filtered by state or `compose_project`, or grouped via `group_by_compose` (includes update status and Compose labels)                                                                                                            |
-| `list_compose_projects`     | Group Docker containers by their label-derived Compose project (`com.docker.compose.*`) with standalone container count (read-only)                                                                                                                            |
-| `get_container_info`        | Detailed information about a specific container (includes update status)                                                                                                                                                                                       |
-| `get_container_config`      | Live inspected container configuration (`security`, `image_info`, `health`, `env`, `labels`, `cmd`, `entrypoint`, normalized `mounts`, `networks`, `restart_policy`, `healthcheck`), redacting secret-like env vars unless `include_secrets: true` (read-only) |
-| `get_container_logs`        | Container stdout/stderr logs supporting legacy `tail` mode and forward-window pagination (`until`, `contains`, `limit`, `cursor`)                                                                                                                              |
-| `search_containers`         | Search containers by name or state                                                                                                                                                                                                                             |
-| `get_docker_settings`       | Docker daemon configuration settings                                                                                                                                                                                                                           |
-| `check_container_updates`   | Synchronous on-demand check of all containers for available image updates                                                                                                                                                                                      |
-| `check_container_update`    | Synchronous on-demand check of a specific container for an image update                                                                                                                                                                                        |
-| `refresh_container_updates` | Force an immediate registry digest re-check for all containers and publish the result (updates cache, WebSocket, and alerts)                                                                                                                                   |
-| `get_container_size`        | Get disk usage (image size + rw layer) of a container                                                                                                                                                                                                          |
-| `list_docker_networks`      | List all Docker networks with driver, scope, IPAM subnet/gateway, and connected container names (read-only)                                                                                                                                                    |
+| Tool                        | Description                                                                                                                                                                                                                                                                                                    |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_containers`           | Docker containers, optionally filtered by state or `compose_project`, or grouped via `group_by_compose` (includes update status, autostart order/wait, local Tailscale status, native DockerMan template metadata, `managed_by`/`is_orphaned`, and Compose labels)                                             |
+| `list_compose_projects`     | Group Docker containers by their label-derived Compose project (`com.docker.compose.*`) with standalone container count (read-only)                                                                                                                                                                            |
+| `get_container_info`        | Detailed information about a specific container (includes update status, autostart order/wait, local Tailscale status, native template metadata, and `managed_by`/`is_orphaned`)                                                                                                                               |
+| `get_container_config`      | Live inspected container configuration (`security`, `image_info`, `health`, `env`, `labels`, `cmd`, `entrypoint`, normalized `mounts`, `networks`, `restart_policy`, `healthcheck`), redacting secret-like env vars unless `include_secrets: true`, which needs the admin role with a scoped token (read-only) |
+| `get_container_logs`        | Container stdout/stderr logs supporting legacy `tail` mode and forward-window pagination (`until`, `contains`, `limit`, `cursor`)                                                                                                                                                                              |
+| `search_containers`         | Search containers by name or state                                                                                                                                                                                                                                                                             |
+| `get_docker_settings`       | Docker daemon configuration settings                                                                                                                                                                                                                                                                           |
+| `check_container_updates`   | Synchronous on-demand check of all containers for available image updates                                                                                                                                                                                                                                      |
+| `check_container_update`    | Synchronous on-demand check of a specific container for an image update                                                                                                                                                                                                                                        |
+| `refresh_container_updates` | Force an immediate registry digest re-check for all containers and publish the result (updates cache, WebSocket, and alerts)                                                                                                                                                                                   |
+| `get_container_size`        | Get disk usage of a container (`size_rw_bytes`, `size_root_fs_bytes`, `image_size_bytes`, and nullable `size_log_bytes` summing primary + rotated log files on local Docker sockets)                                                                                                                           |
+| `list_docker_networks`      | List all Docker networks with driver, scope, IPAM subnet/gateway, and connected container names (read-only)                                                                                                                                                                                                    |
 
 > **Update status fields:** `list_containers` and `get_container_info` now include the following fields populated from the cached update check results:
 >
@@ -305,23 +322,29 @@ native Unraid user template. Verify application readiness separately.
 
 ### Network & UPS Tools
 
-| Tool               | Description                                     |
-| ------------------ | ----------------------------------------------- |
-| `get_network_info` | Network interfaces with IPs and traffic stats   |
-| `get_ups_status`   | UPS battery level, load, and runtime            |
-| `get_nut_status`   | Detailed NUT (Network UPS Tools) status/metrics |
-| `get_gpu_metrics`  | GPU utilization, temperature, and memory        |
+| Tool               | Description                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------------- |
+| `get_network_info` | Network interfaces with IPs and traffic stats                                                      |
+| `get_ups_status`   | UPS battery level, load, and runtime                                                               |
+| `get_ups_config`   | Built-in `apcupsd` UPS configuration (`dynamix.apcupsd.cfg` + `apcupsd.conf`) & live running state |
+| `get_nut_status`   | Detailed NUT (Network UPS Tools) status/metrics                                                    |
+| `get_gpu_metrics`  | GPU utilization, temperature, and memory                                                           |
 
 ### Notifications & Logs Tools
 
-| Tool                         | Description                                 |
-| ---------------------------- | ------------------------------------------- |
-| `get_notifications`          | System notifications, alerts, and warnings  |
-| `get_notifications_overview` | Summary counts of notifications by type     |
-| `list_log_files`             | List available log files                    |
-| `get_log_content`            | Retrieve content from a specific log file   |
-| `get_syslog`                 | System log entries with optional line limit |
-| `get_docker_log`             | Docker daemon log entries                   |
+| Tool                            | Description                                                                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `get_notifications`             | System notifications, alerts, and warnings                                                                                      |
+| `get_notifications_overview`    | Summary counts of notifications by type                                                                                         |
+| `get_warnings_and_alerts`       | Deduplicated unread warning and alert notifications ordered newest-first with optional `limit` (1–200, default 50)              |
+| `create_notification`           | Create a system notification (`title`, `importance`, optional `subject`/`description`/`link`, and `if_unique`)                  |
+| `archive_notifications`         | Archive unread notifications by `ids` (1–200) or `all: true` (optional `importance`; requires `confirm: true` when `all: true`) |
+| `unarchive_notifications`       | Unarchive archived notifications by `ids` (1–200) or `all: true` (skips live unread copies; `confirm: true` on all)             |
+| `delete_archived_notifications` | Permanently purge all archived `.notify` files while preserving the directory/non-`.notify` files (`confirm: true`)             |
+| `list_log_files`                | List available log files                                                                                                        |
+| `get_log_content`               | Retrieve content from a specific log file                                                                                       |
+| `get_syslog`                    | System log entries with optional line limit                                                                                     |
+| `get_docker_log`                | Docker daemon log entries                                                                                                       |
 
 ### Collector Management Tools
 
@@ -343,10 +366,19 @@ listed and report that no data is available.
 
 ### Plugin Tools
 
-| Tool                     | Description                                                           |
-| ------------------------ | --------------------------------------------------------------------- |
-| `check_plugin_updates`   | Return cached installable plugin updates (read-only)                  |
-| `refresh_plugin_updates` | Refresh native update metadata and publish installable plugin updates |
+| Tool                      | Description                                                                                                                                           |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check_plugin_updates`    | Return cached installable plugin updates (read-only)                                                                                                  |
+| `refresh_plugin_updates`  | Refresh native update metadata and publish installable plugin updates                                                                                 |
+| `list_plugin_operations`  | List active and recently completed in-memory plugin lifecycle operations, newest first (read-only)                                                    |
+| `get_plugin_operation`    | Inspect status, bounded output lines, timestamps, and batch results for one plugin operation by `id` or `operation_id` (read-only)                    |
+| `install_plugin`          | Validate an HTTPS `.plg` URL and start an async plugin install (`forced: true` to reinstall; requires verified HTTP credential + `confirm: true`)     |
+| `update_plugin`           | Start an async update, checking for a new version first (`force: true` overrides validation blocks only; verified HTTP cred + `confirm: true`)        |
+| `update_all_plugins`      | Sequentially update all plugins with `update_available` in one async op, skipping protected/blocked ones (verified HTTP cred + `confirm: true`)       |
+| `remove_plugin`           | Start an async removal, not cancellable once running (refuses protected plugins; requires verified HTTP credential + `confirm: true`)                 |
+| `cancel_plugin_operation` | Cancel a plugin operation by `id` or `operation_id` and terminate its process group; a running removal is refused (requires verified HTTP credential) |
+
+> **Security & self-protection (ADR 0007):** All five plugin lifecycle mutation tools (`install_plugin`, `update_plugin`, `update_all_plugins`, `remove_plugin`, `cancel_plugin_operation`) require Streamable HTTP MCP with a verified credential (`API_TOKEN` bearer or configured connect secret) and refuse STDIO or unauthenticated HTTP requests even when `ALLOW_UNAUTHENTICATED_WRITES=true`. Protected plugins (`unraid-management-agent`, `unRAIDServer`, `unRAIDServer-`, `dynamix`) are rejected for single-plugin mutations and skipped automatically in `update_all_plugins`. Read-only tools (`list_plugin_operations`, `get_plugin_operation`) remain available in read-only mode.
 
 ### Service & Process Tools
 
@@ -358,11 +390,11 @@ listed and report that no data is available.
 
 ### Parity & User Scripts Tools
 
-| Tool                 | Description                                                                                                               |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `get_parity_history` | Parity check history with dates, durations, errors                                                                        |
-| `list_user_scripts`  | List available user scripts from User Scripts plugin                                                                      |
-| `get_user_script`    | Inspect a user script's raw body (bounded), byte size, SHA-256 hash, executable flag, and last-modified/last-run metadata |
+| Tool                 | Description                                                                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `get_parity_history` | Parity check history with dates, durations, errors                                                                                                                                         |
+| `list_user_scripts`  | List available user scripts from User Scripts plugin                                                                                                                                       |
+| `get_user_script`    | Inspect a user script's raw body (bounded), byte size, SHA-256 hash, executable flag, and last-modified/last-run metadata. Needs an `operator` token with the `scripts` domain, or `admin` |
 
 ### OS & Mover Tools
 
@@ -447,41 +479,55 @@ Supported actions: `start_container`, `stop_container`, `restart_container`, `st
 
 ### Settings Tools
 
-| Tool                  | Description                        |
-| --------------------- | ---------------------------------- |
-| `get_system_settings` | System-wide configuration settings |
-| `get_docker_settings` | Docker daemon settings             |
-| `get_vm_settings`     | VM manager settings                |
-| `get_disk_settings`   | Disk configuration settings        |
-| `get_share_config`    | Share-specific configuration       |
+| Tool                  | Description                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| `get_system_settings` | System-wide configuration settings                                                             |
+| `get_system_time`     | Current UTC time, configured timezone, NTP enabled/running state, and 4 positional NTP servers |
+| `list_timezones`      | Selectable Unraid timezones parsed from Unraid's timezone table (`value` IANA ID + `label`)    |
+| `get_ssh_settings`    | Persistent SSH configuration (`enabled`, `port`) and live `sshd` daemon `running` status       |
+| `get_docker_settings` | Docker daemon settings                                                                         |
+| `get_vm_settings`     | VM manager settings                                                                            |
+| `get_disk_settings`   | Disk configuration settings                                                                    |
+| `get_share_config`    | Share-specific configuration                                                                   |
 
 ### Control Tools (Require Confirmation)
 
-| Tool                        | Description                                                                               | Actions                                                    |
-| --------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `container_action`          | Docker container control                                                                  | start, stop, restart, pause, unpause                       |
-| `update_container`          | Pull and/or recreate a container (`pull`, `recreate`, `dry_run`, `expected_digest`)       | Requires `confirm: true` (unless `dry_run: true`)          |
-| `docker_compose_recreate`   | Recreate a Compose-managed container from its label-derived Compose definition            | Requires `confirm: true`                                   |
-| `attach_container_network`  | Attach an existing container to an existing Docker network with optional `gw_priority`    | Requires `confirm: true`                                   |
-| `update_all_containers`     | Update all containers with available updates                                              | Requires `confirm: true`                                   |
-| `vm_action`                 | Virtual machine control                                                                   | start, stop, restart, pause, resume, hibernate, force-stop |
-| `create_vm_snapshot`        | Create a snapshot of a VM                                                                 | Requires `confirm: true`                                   |
-| `delete_vm_snapshot`        | Delete a VM snapshot                                                                      | Requires `confirm: true`                                   |
-| `restore_vm_snapshot`       | Restore a VM snapshot                                                                     | Requires `confirm: true`                                   |
-| `clone_vm`                  | Clone a VM to a new name                                                                  | Requires `confirm: true`                                   |
-| `array_action`              | Array control (**use with caution**)                                                      | start, stop                                                |
-| `parity_check_action`       | Start parity check                                                                        | correcting or non-correcting                               |
-| `parity_check_stop`         | Stop a running parity check                                                               | -                                                          |
-| `parity_check_pause`        | Pause a running parity check                                                              | -                                                          |
-| `parity_check_resume`       | Resume a paused parity check                                                              | -                                                          |
-| `disk_spin_down`            | Spin down a specific disk                                                                 | -                                                          |
-| `disk_spin_up`              | Spin up a specific disk                                                                   | -                                                          |
-| `service_action`            | Start, stop, or restart a system service                                                  | start, stop, restart — requires `confirm: true`            |
-| `execute_user_script`       | Execute a user script with optional ordered positional `args` (**requires confirmation**) | -                                                          |
-| `collector_action`          | Enable or disable a data collector                                                        | enable, disable                                            |
-| `update_collector_interval` | Update a collector's polling interval                                                     | -                                                          |
-| `system_reboot`             | Reboot the server (**requires confirmation**)                                             | -                                                          |
-| `system_shutdown`           | Shutdown the server (**requires confirmation**)                                           | -                                                          |
+| Tool                            | Description                                                                                            | Actions                                                    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| `container_action`              | Docker container control                                                                               | start, stop, restart, pause, unpause                       |
+| `set_container_autostart`       | Enable/disable container autostart with optional `wait_seconds` (0–3600; omitted preserves existing)   | Non-destructive (`idempotentHint: true`)                   |
+| `set_docker_autostart_order`    | Replace the autostart list in order; unlisted containers are removed, omitted waits are preserved      | Destructive (`idempotentHint: true`), no confirmation      |
+| `update_container`              | Pull and/or recreate a container (`pull`, `recreate`, `dry_run`, `expected_digest`)                    | Requires `confirm: true` (unless `dry_run: true`)          |
+| `update_containers`             | Sequentially update a selected subset of 1–100 containers (`containers`, optional `force`)             | Requires `confirm: true`                                   |
+| `docker_compose_recreate`       | Recreate a Compose-managed container from its label-derived Compose definition                         | Requires `confirm: true`                                   |
+| `attach_container_network`      | Attach an existing container to an existing Docker network with optional `gw_priority`                 | Requires `confirm: true`                                   |
+| `update_all_containers`         | Update all containers with available updates                                                           | Requires `confirm: true`                                   |
+| `vm_action`                     | Virtual machine control                                                                                | start, stop, restart, pause, resume, hibernate, force-stop |
+| `create_vm_snapshot`            | Create a snapshot of a VM                                                                              | Requires `confirm: true`                                   |
+| `delete_vm_snapshot`            | Delete a VM snapshot                                                                                   | Requires `confirm: true`                                   |
+| `restore_vm_snapshot`           | Restore a VM snapshot                                                                                  | Requires `confirm: true`                                   |
+| `clone_vm`                      | Clone a VM to a new name                                                                               | Requires `confirm: true`                                   |
+| `array_action`                  | Array control (**use with caution**)                                                                   | start, stop                                                |
+| `parity_check_action`           | Start parity check                                                                                     | correcting or non-correcting                               |
+| `parity_check_stop`             | Stop a running parity check                                                                            | -                                                          |
+| `parity_check_pause`            | Pause a running parity check                                                                           | -                                                          |
+| `parity_check_resume`           | Resume a paused parity check                                                                           | -                                                          |
+| `disk_spin_down`                | Spin down a specific disk                                                                              | -                                                          |
+| `disk_spin_up`                  | Spin up a specific disk                                                                                | -                                                          |
+| `service_action`                | Start, stop, or restart a system service                                                               | start, stop, restart — requires `confirm: true`            |
+| `update_system_time`            | Persist timezone, NTP sync, up to 4 NTP servers, or manual date/time via `emhttpd`                     | Requires `confirm: true`                                   |
+| `update_ssh_settings`           | Persist SSH enabled state or port (`1–65535`) via `emhttpd` with port-collision & preflight checks     | Destructive — requires `confirm: true`                     |
+| `update_ups_config`             | Persist built-in `apcupsd` UPS configuration with tri-state capacity override & transactional rollback | Destructive — requires `confirm: true`                     |
+| `backup_flash_drive`            | Save a pure-Go ZIP backup of `/boot` atomically (`0600`) under `/mnt/...` (metadata-only response)     | Requires `confirm: true`                                   |
+| `create_notification`           | Create a system notification with optional `if_unique` deduplication against live unread files         | Non-destructive                                            |
+| `archive_notifications`         | Archive unread notifications by `ids` (1–200) or `all: true` (with optional `importance`)              | Requires `confirm: true` when `all: true`                  |
+| `unarchive_notifications`       | Unarchive archived notifications by `ids` (1–200) or `all: true` (protects live unread copies)         | Requires `confirm: true` when `all: true`                  |
+| `delete_archived_notifications` | Permanently purge all archived `.notify` files (preserves directory and non-`.notify` files)           | Destructive — requires `confirm: true`                     |
+| `execute_user_script`           | Execute a user script with optional ordered positional `args` (**requires confirmation**)              | -                                                          |
+| `collector_action`              | Enable or disable a data collector                                                                     | enable, disable                                            |
+| `update_collector_interval`     | Update a collector's polling interval                                                                  | -                                                          |
+| `system_reboot`                 | Reboot the server (**requires confirmation**)                                                          | -                                                          |
+| `system_shutdown`               | Shutdown the server (**requires confirmation**)                                                        | -                                                          |
 
 > **⚠️ Warning:** Destructive actions (array stop, reboot, shutdown, user scripts) require `confirm: true`.
 
@@ -526,66 +572,79 @@ confirmation even when read-only mode is off.
 
 Tools include MCP safety annotations to help AI agents make safe decisions automatically:
 
-### Read-Only Tools (77 tools)
+### Read-Only Tools (97 tools)
 
 All monitoring and query tools are annotated with `readOnlyHint: true`, signaling to AI agents that these tools are safe to call without side effects:
 
 ```
-get_system_info, get_array_status, get_hardware_info, get_health_status,
+get_system_info, get_array_status, get_hardware_info, get_pci_devices, get_usb_devices,
+get_boot_info, get_health_status,
 get_diagnostic_summary, get_registration, get_network_info, get_network_access_urls,
-get_ups_status, get_nut_status, get_gpu_metrics, list_disks, get_disk_info,
-get_disk_settings, list_shares, get_share_config, get_unassigned_devices,
+get_ups_status, get_ups_config, get_nut_status, get_gpu_metrics, list_disks, get_disk_info,
+get_assignable_disks, get_disk_settings, list_shares, get_share_config, get_unassigned_devices,
 get_zfs_pools, get_zfs_datasets, get_zfs_snapshots, get_zfs_arc_stats,
 list_containers, list_compose_projects, get_container_info, get_container_config,
 search_containers, get_docker_settings, check_container_updates, check_container_update,
 get_container_logs, get_container_size, list_docker_networks,
 list_vms, get_vm_info, search_vms, get_vm_settings, list_vm_snapshots,
-check_plugin_updates, get_service_status, list_services, list_processes,
-get_notifications, get_notifications_overview, list_log_files, get_log_content,
+check_plugin_updates, list_plugin_operations, get_plugin_operation,
+get_service_status, list_services, list_processes,
+get_notifications, get_notifications_overview, get_warnings_and_alerts, list_log_files, get_log_content,
 get_syslog, get_docker_log, get_parity_history, list_user_scripts, get_user_script,
 list_collectors, get_collector_status, get_system_settings,
+get_system_time, list_timezones, get_ssh_settings,
 get_os_update, get_mover_status, get_storage_topology, get_network_cards,
 list_alert_templates, query_metric_history, list_runbooks, find_root_cause
 ```
 
-### Destructive Tools (21 tools) — `destructiveHint: true`
+### Destructive Tools (36 tools) — `destructiveHint: true`
 
 These tools make changes that may be difficult or impossible to reverse:
 
-| Tool                       | Additional Hints       | Confirmation Required                               |
-| -------------------------- | ---------------------- | --------------------------------------------------- |
-| `container_action`         | `idempotentHint: true` | No                                                  |
-| `update_container`         | `idempotentHint: true` | Yes (`confirm: true`, optional for `dry_run: true`) |
-| `docker_compose_recreate`  | —                      | Yes (`confirm: true`)                               |
-| `attach_container_network` | —                      | Yes (`confirm: true`)                               |
-| `update_all_containers`    | —                      | Yes (`confirm: true`)                               |
-| `vm_action`                | `idempotentHint: true` | No                                                  |
-| `create_vm_snapshot`       | —                      | Yes (`confirm: true`)                               |
-| `delete_vm_snapshot`       | —                      | Yes (`confirm: true`)                               |
-| `restore_vm_snapshot`      | —                      | Yes (`confirm: true`)                               |
-| `clone_vm`                 | —                      | Yes (`confirm: true`)                               |
-| `array_action`             | `idempotentHint: true` | Yes (`confirm: true`)                               |
-| `service_action`           | `idempotentHint: true` | Yes (`confirm: true`)                               |
-| `execute_user_script`      | —                      | Yes (`confirm: true`)                               |
-| `system_reboot`            | —                      | Yes (`confirm: true`)                               |
-| `system_shutdown`          | —                      | Yes (`confirm: true`)                               |
-| `system_health_report`     | —                      | Yes (`confirm: true` + `actions` list)              |
-| `run_runbook`              | `idempotentHint: true` | Yes (`confirm: true`)                               |
-| `set_fan_speed`            | `idempotentHint: true` | Yes (`confirm: true`)                               |
-| `set_fan_mode`             | `idempotentHint: true` | Yes (`confirm: true`)                               |
-| `set_fan_profile`          | `idempotentHint: true` | Yes (`confirm: true`)                               |
-| `create_fan_profile`       | —                      | Yes (`confirm: true`)                               |
-| `restore_fan_defaults`     | `idempotentHint: true` | Yes (`confirm: true`)                               |
-| `remote_share_action`      | `idempotentHint: true` | Yes (`confirm: true`)                               |
+| Tool                            | Additional Hints       | Confirmation Required                               |
+| ------------------------------- | ---------------------- | --------------------------------------------------- |
+| `container_action`              | `idempotentHint: true` | No                                                  |
+| `set_docker_autostart_order`    | `idempotentHint: true` | No                                                  |
+| `update_container`              | `idempotentHint: true` | Yes (`confirm: true`, optional for `dry_run: true`) |
+| `update_containers`             | —                      | Yes (`confirm: true`)                               |
+| `docker_compose_recreate`       | —                      | Yes (`confirm: true`)                               |
+| `attach_container_network`      | —                      | Yes (`confirm: true`)                               |
+| `update_all_containers`         | —                      | Yes (`confirm: true`)                               |
+| `vm_action`                     | `idempotentHint: true` | No                                                  |
+| `create_vm_snapshot`            | —                      | Yes (`confirm: true`)                               |
+| `delete_vm_snapshot`            | —                      | Yes (`confirm: true`)                               |
+| `restore_vm_snapshot`           | —                      | Yes (`confirm: true`)                               |
+| `clone_vm`                      | —                      | Yes (`confirm: true`)                               |
+| `array_action`                  | `idempotentHint: true` | Yes (`confirm: true`)                               |
+| `service_action`                | `idempotentHint: true` | Yes (`confirm: true`)                               |
+| `execute_user_script`           | —                      | Yes (`confirm: true`)                               |
+| `system_reboot`                 | —                      | Yes (`confirm: true`)                               |
+| `system_shutdown`               | —                      | Yes (`confirm: true`)                               |
+| `system_health_report`          | —                      | Yes (`confirm: true` + `actions` list)              |
+| `run_runbook`                   | `idempotentHint: true` | Yes (`confirm: true`)                               |
+| `set_fan_speed`                 | `idempotentHint: true` | Yes (`confirm: true`)                               |
+| `set_fan_mode`                  | `idempotentHint: true` | Yes (`confirm: true`)                               |
+| `set_fan_profile`               | `idempotentHint: true` | Yes (`confirm: true`)                               |
+| `create_fan_profile`            | —                      | Yes (`confirm: true`)                               |
+| `restore_fan_defaults`          | `idempotentHint: true` | Yes (`confirm: true`)                               |
+| `remote_share_action`           | `idempotentHint: true` | Yes (`confirm: true`)                               |
+| `install_plugin`                | —                      | Yes (`confirm: true`, verified HTTP credential)     |
+| `update_plugin`                 | —                      | Yes (`confirm: true`, verified HTTP credential)     |
+| `update_all_plugins`            | —                      | Yes (`confirm: true`, verified HTTP credential)     |
+| `remove_plugin`                 | —                      | Yes (`confirm: true`, verified HTTP credential)     |
+| `update_ssh_settings`           | —                      | Yes (`confirm: true`)                               |
+| `update_ups_config`             | —                      | Yes (`confirm: true`)                               |
+| `delete_archived_notifications` | —                      | Yes (`confirm: true`)                               |
 
 > **Note:** `system_health_report` carries `destructiveHint: true` because it can execute remediation actions when `confirm=true` and an `actions` list are supplied. Without those arguments it operates as a read-only health check.
 
-### Non-Destructive Control Tools (10 tools) — `destructiveHint: false`
+### Non-Destructive Control Tools (30 tools) — `destructiveHint: false`
 
 These tools make changes that are safe and easily reversible:
 
 | Tool                        | Additional Hints       |
 | --------------------------- | ---------------------- |
+| `set_container_autostart`   | `idempotentHint: true` |
 | `parity_check_action`       | `idempotentHint: true` |
 | `parity_check_stop`         | `idempotentHint: true` |
 | `parity_check_pause`        | `idempotentHint: true` |
@@ -595,7 +654,13 @@ These tools make changes that are safe and easily reversible:
 | `collector_action`          | `idempotentHint: true` |
 | `update_collector_interval` | `idempotentHint: true` |
 | `refresh_plugin_updates`    | `idempotentHint: true` |
+| `cancel_plugin_operation`   | —                      |
 | `enable_alert_template`     | `idempotentHint: true` |
+| `update_system_time`        | —                      |
+| `create_notification`       | —                      |
+| `archive_notifications`     | —                      |
+| `unarchive_notifications`   | —                      |
+| `backup_flash_drive`        | —                      |
 
 > **How AI agents use annotations:** When an AI agent receives these annotations,
 > it can automatically decide whether to ask for user confirmation before calling

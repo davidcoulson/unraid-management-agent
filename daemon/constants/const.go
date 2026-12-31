@@ -14,12 +14,19 @@ const (
 	MoverProgress = "/usr/local/emhttp/state/mover.ini"
 	// DisksIni is the path to the Unraid disks.ini configuration file.
 	DisksIni = "/var/local/emhttp/disks.ini"
+	// DevsIni is the path to the Unraid devs.ini assignable disks file.
+	DevsIni = "/var/local/emhttp/devs.ini"
 	// SharesIni is the path to the Unraid shares.ini configuration file.
 	SharesIni = "/var/local/emhttp/shares.ini"
 	// NetworkIni is the path to the Unraid network.ini configuration file.
 	NetworkIni = "/var/local/emhttp/network.ini"
 	// NginxIni is the path to the Unraid nginx.ini configuration file.
 	NginxIni = "/var/local/emhttp/nginx.ini"
+
+	// BootDir is the mount point of the Unraid USB flash boot device.
+	BootDir = "/boot"
+	// MntDir is the root mount point for persistent array, pool, and user-share storage.
+	MntDir = "/mnt"
 
 	// DiskCfg is the path to the disk configuration file (boot config).
 	DiskCfg = "/boot/config/disk.cfg"
@@ -31,6 +38,8 @@ const (
 	ShareCfg = "/boot/config/share.cfg"
 	// IdentCfg is the path to the server identity configuration file.
 	IdentCfg = "/boot/config/ident.cfg"
+	// VFIOPciCfg is the path to Unraid's VFIO PCI passthrough binding configuration file.
+	VFIOPciCfg = "/boot/config/vfio-pci.cfg"
 	// SharesConfigDir is the directory containing per-share configuration files.
 	SharesConfigDir = "/boot/config/shares"
 	// PluginsConfigDir is the directory containing plugin files.
@@ -46,6 +55,8 @@ const (
 	DockerIconRAMDir = "/usr/local/emhttp/state/plugins/dynamix.docker.manager/images"
 	// DockerIconPersistentDir is Docker Manager's persistent icon cache.
 	DockerIconPersistentDir = "/var/lib/docker/unraid/images"
+	// DockerAutostartFile is Unraid's Docker autostart order and wait-delay list.
+	DockerAutostartFile = "/var/lib/docker/unraid-autostart"
 	// DockerUserTemplatesDir holds the native my-<container>.xml user templates.
 	DockerUserTemplatesDir = "/boot/config/plugins/dockerMan/templates-user"
 	// VMTemplateImagesDir holds VM Manager's built-in OS icons.
@@ -55,6 +66,12 @@ const (
 
 	// DynamixCfg is the path to the dynamix plugin configuration (contains temp thresholds).
 	DynamixCfg = "/boot/config/plugins/dynamix/dynamix.cfg"
+	// DynamixDefaultCfg holds the stock dynamix settings that DynamixCfg overrides.
+	DynamixDefaultCfg = "/usr/local/emhttp/plugins/dynamix/default.cfg"
+	// TimezonesKeyPath is the path to Unraid's selectable timezone table (IANA|Display Label).
+	TimezonesKeyPath = "/usr/local/emhttp/plugins/dynamix/include/timezones.key"
+	// ResetTZScript is Unraid's best-effort timezone watcher reset script.
+	ResetTZScript = "/usr/local/emhttp/plugins/dynamix/include/ResetTZ.php"
 	// ParityCheckCron is the path to the parity check schedule cron file.
 	ParityCheckCron = "/boot/config/plugins/dynamix/parity-check.cron"
 	// ParityChecksLog is the path to the parity check history log.
@@ -68,6 +85,8 @@ const (
 	ProcUptime = "/proc/uptime"
 	// ProcStat is the path to the /proc/stat file.
 	ProcStat = "/proc/stat"
+	// ProcMdstat is the md driver's live status, including mdState on Unraid.
+	ProcMdstat = "/proc/mdstat"
 	// ProcNetTCP is the path to the IPv4 TCP socket table.
 	ProcNetTCP = "/proc/net/tcp"
 	// ProcNetTCP6 is the path to the IPv6 TCP socket table.
@@ -103,6 +122,8 @@ const (
 	ZfsBin = "/usr/sbin/zfs"
 	// PluginBin is the path to the Unraid plugin management binary.
 	PluginBin = "/usr/local/sbin/plugin"
+	// PHPBin is the path to the PHP CLI binary used to run Dynamix scripts.
+	PHPBin = "/usr/bin/php"
 	// VirtCloneBin is the path to the virt-clone binary.
 	VirtCloneBin = "/usr/bin/virt-clone"
 	// RcUnassignedBin is the Unassigned Devices plugin control script used to
@@ -145,6 +166,12 @@ const (
 	// ApcupsdPluginCfg is Unraid's UPS settings file (SERVICE="enable" when the
 	// built-in apcupsd is turned on).
 	ApcupsdPluginCfg = "/boot/config/plugins/dynamix.apcupsd/dynamix.apcupsd.cfg"
+	// ApcupsdConfPath is the path to the native apcupsd daemon configuration file.
+	ApcupsdConfPath = "/etc/apcupsd/apcupsd.conf"
+	// ApcupsdRcScript is the path to Unraid's apcupsd init script.
+	ApcupsdRcScript = "/etc/rc.d/rc.apcupsd"
+	// Rc6ShutdownScript is the path to Unraid's shutdown script patched for UPS killpower.
+	Rc6ShutdownScript = "/etc/rc.d/rc.6"
 
 	// Collection intervals optimized for power efficiency (Issue #8)
 	// Higher intervals reduce CPU wake-ups and allow deeper C-states
@@ -233,6 +260,19 @@ const (
 	// PluginCheckTimeout bounds a whole plugin update check. Unraid 7.4+
 	// downloads full candidate archives during `plugin check` (issue #397).
 	PluginCheckTimeout = 3*time.Minute + 30*time.Second
+	// PluginOperationTimeout bounds a single plugin lifecycle command
+	// (`plugin install`, `plugin check`, or `plugin update`).
+	PluginOperationTimeout = 5 * time.Minute
+	// PluginRemoveTimeout bounds `plugin remove`, which must not be killed partway.
+	PluginRemoveTimeout = 30 * time.Minute
+	// PluginOperationMaxOutputLines caps retained output lines per plugin operation.
+	PluginOperationMaxOutputLines = 500
+	// PluginOperationMaxLineBytes caps retained byte length per output line.
+	PluginOperationMaxLineBytes = 4096
+	// PluginOperationMaxCompleted caps completed plugin operations kept in memory.
+	PluginOperationMaxCompleted = 50
+	// PluginOperationTTL is the in-memory retention window for completed operations.
+	PluginOperationTTL = time.Hour
 
 	// WSPingInterval is the WebSocket ping interval in seconds.
 	WSPingInterval = 30

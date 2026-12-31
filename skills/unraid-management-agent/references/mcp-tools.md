@@ -1,6 +1,6 @@
 # MCP Tool Catalog
 
-All **126 MCP tools** exposed by the Unraid Management Agent, grouped by purpose.
+All **163 MCP tools** exposed by the Unraid Management Agent, grouped by purpose.
 
 - **R** = read-only (`ReadOnlyHint: true`) — safe to call freely.
 - **W** = write/control — changes the system.
@@ -8,8 +8,17 @@ All **126 MCP tools** exposed by the Unraid Management Agent, grouped by purpose
 
 Tool names are exact. Do not invent or alias them.
 
-> Counts: 126 tools + 5 resources + 6 prompts. Resources and prompts are listed
+> Counts: 163 tools + 5 resources + 6 prompts. Resources and prompts are listed
 > in `diagnostics.md`.
+>
+> **Scoped API token RBAC (HTTP MCP):** When authenticating to `/mcp` or
+> `/mcp-stateless` with a managed `uma_...` token, `tools/list` and `tools/call`
+> enforce `read_only`, optional domain-scoped `operator`, or `admin` roles
+> (composed as the most-restrictive intersection with `--read-only` and tool
+> policies). Plugin lifecycle mutations (`install_plugin`, `update_plugin`,
+> `update_all_plugins`, `remove_plugin`, `cancel_plugin_operation`) and
+> `backup_flash_drive` require `admin`. API token CRUD is strictly REST-only
+> (`/api/v1/auth/tokens*`).
 
 ---
 
@@ -24,6 +33,9 @@ Tool names are exact. Do not invent or alias them.
 | R | `system_health_report` | Prioritised findings across array/disks/containers/alerts |
 | R | `find_root_cause` | Correlates cached signals to a likely root cause |
 | R | `get_hardware_info` | Motherboard, CPU, memory (DMI/dmidecode) |
+| R | `get_pci_devices` | Host PCI devices from sysfs with IOMMU groups, active driver, VFIO status (`vfio_only` filter), and `lspci` names |
+| R | `get_usb_devices` | Attached host USB devices from sysfs with `lsusb` descriptions (USB serial numbers excluded for privacy) |
+| R | `get_boot_info` | Current boot device, Unraid 7.3+ internal-boot eligibility flags (`var.ini`), and candidate drive warnings |
 | R | `get_temperatures` | All detected temperature sensors |
 | R | `get_registration` | License/registration type and key status |
 | R | `get_network_info` | Interfaces, IPs, speeds, traffic stats |
@@ -46,8 +58,9 @@ disks from `list_disks`. `get_diagnostic_summary` lists only `warning_disks` dis
 | R/W | Tool | Purpose |
 | --- | --- | --- |
 | R | `get_array_status` | Array state, capacity, parity, disk assignments |
-| R | `list_disks` | All disks (array, cache, unassigned) + health |
-| R | `get_disk_info` | One disk's detail incl. SMART |
+| R | `list_disks` | All disks (array, cache, unassigned) + health, SMART, firmware, interface, sector size, and partitions |
+| R | `get_disk_info` | One disk's detail incl. SMART, firmware, interface, sector size, and partitions |
+| R | `get_assignable_disks` | Physical drives in native `devs.ini` eligible for array or pool slot assignment (zero spin-up kernel metadata) |
 | R | `get_parity_history` | Past parity checks: dates, durations, speeds, errors |
 | R | `list_shares` | All network shares + settings/usage |
 | R | `get_share_config` | Allocation method, cache, disk inclusion for a share |
@@ -72,7 +85,7 @@ disks from `list_disks`. `get_diagnostic_summary` lists only `warning_disks` dis
 | R | `get_container_info` | One container's detail |
 | R | `get_container_logs` | Container stdout/stderr (docker logs) |
 | R | `get_docker_log` | Docker **daemon** log |
-| R | `get_container_size` | Writable-layer + virtual size of a container |
+| R | `get_container_size` | Writable-layer, rootfs, image, and nullable local log file (`size_log_bytes`) disk usage of a container |
 | R | `get_docker_stats` | Aggregate CPU/memory across running containers |
 | R | `list_docker_networks` | Docker networks: driver, scope, IPAM |
 | R | `get_port_conflicts` | Host ports bound by more than one running container |
@@ -94,6 +107,7 @@ disks from `list_disks`. `get_diagnostic_summary` lists only `warning_disks` dis
 | R/W | Tool | Purpose |
 | --- | --- | --- |
 | R | `get_ups_status` | UPS battery level, load, runtime |
+| R | `get_ups_config` | Built-in `apcupsd` UPS configuration (`dynamix.apcupsd.cfg` + `apcupsd.conf` + defaults) and live running state |
 | R | `get_nut_status` | NUT (Network UPS Tools) variables/metrics |
 | R | `get_gpu_metrics` | GPU utilization, temp, memory |
 
@@ -113,12 +127,16 @@ disks from `list_disks`. `get_diagnostic_summary` lists only `warning_disks` dis
 | --- | --- | --- |
 | R | `get_notifications` | Alerts, warnings, info messages |
 | R | `get_notifications_overview` | Counts by type/importance |
+| R | `get_warnings_and_alerts` | Deduplicated unread warnings and alerts newest-first (optional `limit`, 1–200, default 50) |
 
 ## Settings & Collectors (read)
 
 | R/W | Tool | Purpose |
 | --- | --- | --- |
 | R | `get_system_settings` | Server name, timezone, security mode, date |
+| R | `get_system_time` | Current UTC time, configured timezone, NTP state, and 4 positional NTP server slots |
+| R | `list_timezones` | Selectable Unraid timezones (`value` IANA ID + `label`) from Unraid's timezone table |
+| R | `get_ssh_settings` | Persistent SSH configuration (`enabled`, `port`) and live `sshd` daemon `running` status |
 | R | `get_docker_settings` | Docker enabled state, image path, networking |
 | R | `get_vm_settings` | VM Manager state, PCI/USB passthrough |
 | R | `get_disk_settings` | Spindown delay, auto-start, spinup groups |
@@ -133,6 +151,8 @@ disks from `list_disks`. `get_diagnostic_summary` lists only `warning_disks` dis
 | R | `get_os_update` | Cached Unraid OS update availability |
 | R | `check_plugin_updates` | Cached plugin update status |
 | R | `refresh_plugin_updates` | Force a plugin update check (all) |
+| R | `list_plugin_operations` | List active and recently completed in-memory plugin lifecycle operations |
+| R | `get_plugin_operation` | Get status, bounded output lines, timestamps, and batch results for one plugin operation |
 | R | `get_mover_status` | Mover active state, schedule, last run |
 | R | `get_storage_topology` | SAS controllers, HBA ports, shelves (PSUs, fans, sensors, IOM firmware, cabling), drive paths |
 | R | `get_network_cards` | PCI network cards: ASIC/PHY/MAC temperatures, port link state, SFP/QSFP optic diagnostics (DDM) |
@@ -144,6 +164,7 @@ disks from `list_disks`. `get_diagnostic_summary` lists only `warning_disks` dis
 | R/W | Tool | Purpose |
 | --- | --- | --- |
 | R | `list_user_scripts` | Available User Scripts plugin scripts |
+| R | `get_user_script` | Script body and metadata; needs an `operator` token with the `scripts` domain, or `admin` |
 
 ---
 
@@ -153,10 +174,12 @@ disks from `list_disks`. `get_diagnostic_summary` lists only `warning_disks` dis
 | --- | --- | --- |
 | W | `container_action` | start / stop / restart / pause / unpause a container |
 | W ⚠️ | `container_action` (remove) | remove a container (+optional image) — requires confirm |
-| W | `set_container_autostart` | enable/disable a container's auto-start at boot |
+| W | `set_container_autostart` | Enable/disable a container's auto-start at boot with optional `wait_seconds` (0–3600) |
+| W ⚠️ | `set_docker_autostart_order` | Atomically replace the whole autostart list, in order, with per-container `wait_seconds` (0–3600; omitted preserves existing). List every container that must keep autostarting: unlisted ones are removed and returned in `removed`. No `confirm` argument; get explicit user approval first |
 | W | `vm_action` | start / stop / restart / pause / resume / hibernate / force-stop a VM |
 | W ⚠️ | `vm_action` (reset) | hard-reset a running VM (power-cycle) — requires confirm |
-| W | `update_container` | Update one container to latest image |
+| W ⚠️ | `update_container` | Update one container to latest image |
+| W ⚠️ | `update_containers` | Sequentially update a selected subset of 1–100 containers (`containers`, optional `force`) |
 | W ⚠️ | `update_all_containers` | Update all containers with available updates |
 | W | `create_vm_snapshot` | Snapshot a VM |
 | W ⚠️ | `delete_vm_snapshot` | Delete a VM snapshot (irreversible) |
@@ -188,14 +211,32 @@ disks from `list_disks`. `get_diagnostic_summary` lists only `warning_disks` dis
 | W ⚠️ | `system_reboot` | Reboot the server |
 | W ⚠️ | `system_shutdown` | Power off the server |
 | W | `service_action` | start / stop / restart a system service |
+| W | `update_system_time` | Persist timezone, NTP sync, NTP servers, or manual date/time via `emhttpd` (confirm=true) |
+| W ⚠️ | `update_ssh_settings` | Persist SSH enabled state or port (`1–65535`) via `emhttpd` with port-collision guardrails (confirm=true) |
+| W ⚠️ | `update_ups_config` | Persist built-in `apcupsd` UPS configuration (tri-state `override_ups_capacity`, transactional rollback; confirm=true) |
+| W | `backup_flash_drive` | Create a pure-Go ZIP backup of `/boot` saved atomically (`0600`) under `/mnt/...` and return metadata only (`confirm=true`) |
 | W ⚠️ | `execute_user_script` | Run a User Scripts script |
 | W | `collector_action` | Enable/disable a collector at runtime |
 | W | `update_collector_interval` | Change a collector's interval (5–86400s) |
+
+## Control — Notifications (write)
+
+| R/W | Tool | Purpose |
+| --- | --- | --- |
+| W | `create_notification` | Create a system notification (`title`, `importance`, optional `if_unique` deduplication) |
+| W | `archive_notifications` | Archive unread notifications by `ids` (1–200) or `all=true` (optional `importance`; `confirm=true` on `all=true`) |
+| W | `unarchive_notifications` | Unarchive archived notifications by `ids` (1–200) or `all=true` (skips live unread copies; `confirm=true` on `all=true`) |
+| W ⚠️ | `delete_archived_notifications` | Permanently purge all archived `.notify` files (preserves directory/non-`.notify` files; `confirm=true`) |
 
 ## Control — Plugins & Remote Shares (write)
 
 | R/W | Tool | Purpose |
 | --- | --- | --- |
+| W ⚠️ | `install_plugin` | Validate an HTTPS `.plg` URL and start an async plugin install (verified HTTP credential + confirm=true) |
+| W ⚠️ | `update_plugin` | Start an async update for an installed user plugin; checks for a new version first, and `force` overrides failed validation but not incompatibility (verified HTTP credential + confirm=true) |
+| W ⚠️ | `update_all_plugins` | Sequentially update all plugins with `update_available` in one async op (verified HTTP credential + confirm=true) |
+| W ⚠️ | `remove_plugin` | Start an async removal for an installed user plugin; cannot be cancelled once running (verified HTTP credential + confirm=true) |
+| W | `cancel_plugin_operation` | Cancel a plugin operation and terminate its process group; a running removal is refused (verified HTTP credential) |
 | W ⚠️ | `remote_share_action` | Mount/unmount an SMB/NFS remote share by source (confirm=true) |
 
 ---

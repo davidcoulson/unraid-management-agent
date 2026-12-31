@@ -2,7 +2,7 @@
 name: unraid-management-agent
 description: >
   Monitor and control an Unraid server via the Unraid Management Agent's MCP
-  server (126 tools, 5 resources, 6 diagnostic prompts) and REST API. Use when:
+  server (163 tools, 5 resources, 6 diagnostic prompts) and REST API. Use when:
   connecting an AI client (Claude, ChatGPT, Cursor, Copilot, Gemini CLI) to
   Unraid; checking system, array, disk, Docker, VM, GPU, UPS, ZFS, or network
   status; starting/stopping containers, VMs, the array, or parity checks;
@@ -24,7 +24,7 @@ exposes its full state and control surface over three interfaces:
 
 | Interface | Endpoint | Use for |
 | --- | --- | --- |
-| **MCP** (Model Context Protocol) | `http://<unraid-ip>:8043/mcp` | AI agents — 126 tools, 5 resources, 6 prompts |
+| **MCP** (Model Context Protocol) | `http://<unraid-ip>:8043/mcp` | AI agents — 163 tools, 5 resources, 6 prompts |
 | **REST API** | `http://<unraid-ip>:8043/api/v1` | Scripts, Custom GPT Actions, integrations |
 | **WebSocket** | `ws://<unraid-ip>:8043/api/v1/ws` | Live event streaming (near real-time) |
 
@@ -39,18 +39,16 @@ tool names or paths; the real catalogs are in the reference files below.
 
 If the client is not yet connected, read `references/connection.md`. In short:
 
-- **Streamable HTTP (remote/LAN):** point the client at `http://<unraid-ip>:8043/mcp`.
+- **Streamable HTTP (remote/LAN):** point the client at `http://<unraid-ip>:8043/mcp` (or `/mcp-stateless` / `/mcp/<connect-secret>`).
 - **STDIO (local on the server):** run `unraid-management-agent mcp-stdio`.
-- The agent has **no authentication by default** — it is designed for a trusted
-  LAN or behind a VPN/reverse proxy. Do not assume an API key exists unless the
-  user says so.
+- **Authentication:** optional by default on a trusted LAN/VPN (writes locked until a token is configured unless `ALLOW_UNAUTHENTICATED_WRITES=true`). When legacy `API_TOKEN` or managed scoped API tokens (`uma_...` in `tokens.json`) are configured, pass `Authorization: Bearer <token>`; scoped tokens enforce `read_only`, domain-scoped `operator`, or `admin` roles across both REST and HTTP MCP (token CRUD at `/api/v1/auth/tokens*` is REST-only). Do not assume an API key exists unless the user says so.
 
 ### 2. Read before you write
 
 Always establish current state with a read-only tool before taking action:
 
 - System snapshot → `get_system_info`, or `get_diagnostic_summary` for a broad view
-- Array → `get_array_status`; Disks → `list_disks` / `get_disk_info`
+- Array → `get_array_status`; Disks → `list_disks` / `get_disk_info` / `get_assignable_disks`
 - Containers → `list_containers` / `search_containers` / `get_container_info`
 - VMs → `list_vms` / `search_vms` / `get_vm_info`
 
@@ -82,6 +80,10 @@ Control tools (`ReadOnlyHint: false`) change the system. The high-risk ones
 | `set_fan_profile` / `create_fan_profile` | Changes temperature curves |
 | `restore_fan_defaults` | Resets all fan controls to BIOS defaults |
 | `remote_share_action` | Mounts / unmounts network storage |
+| `update_ssh_settings` | Persistently disables SSH or changes the SSH listening port (remote lockout risk) |
+| `update_ups_config` | Reconfigures or disables built-in `apcupsd` UPS shutdown protection and restarts the daemon |
+| `delete_archived_notifications` | Permanently purges all archived `.notify` files (cannot be undone) |
+| `backup_flash_drive` | Writes an unredacted ZIP backup of `/boot` (containing host config and keys) with `0600` permissions under `/mnt/...` (returns metadata only) |
 
 > **Note:** `container_action` (remove) and `vm_action` (reset) enforce `confirm=true` server-side for the destructive action only, so a client reading only the schema cannot see the requirement.
 
@@ -126,7 +128,7 @@ references on demand.
 | File | When to read |
 | --- | --- |
 | `references/connection.md` | Connecting any client (Claude Code/Desktop, claude.ai, Cursor, Copilot, Gemini CLI, ChatGPT) via MCP HTTP/STDIO; troubleshooting connectivity |
-| `references/mcp-tools.md` | The full catalog of all 126 MCP tools grouped by category, with read/write (destructive) flags and arguments |
+| `references/mcp-tools.md` | The full catalog of all 163 MCP tools grouped by category, with read/write (destructive) flags and arguments |
 | `references/diagnostics.md` | The 6 diagnostic prompts and 5 real-time resources — what each analyses and when to use it |
 | `references/rest-api.md` | REST API surface for non-MCP clients (Custom GPT Actions, scripts): base path, key endpoints, path/body conventions |
 | `references/workflows.md` | Natural-language request → tool/endpoint mappings and end-to-end examples (monitoring, container/VM/array control, maintenance) |

@@ -1,13 +1,19 @@
 package lib
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
+	"net/url"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/tinkerologie/unraid-management-agent/daemon/domain"
@@ -72,6 +78,14 @@ func ValidateContainerID(id string) error {
 	}
 
 	return errors.New("invalid container ID format: must be 12 or 64 hexadecimal characters")
+}
+
+// IsLocalDockerHost reports whether daemonHost addresses a local Unix Docker
+// socket (or the empty default local socket). Remote transports (tcp://,
+// http://, https://, ssh://, etc.) return false so host filesystem reads are skipped.
+func IsLocalDockerHost(daemonHost string) bool {
+	trimmed := strings.TrimSpace(daemonHost)
+	return trimmed == "" || strings.HasPrefix(strings.ToLower(trimmed), "unix://")
 }
 
 // ValidateVMName validates a virtual machine name
@@ -727,6 +741,17 @@ func ValidateNotificationImportance(importance string) error {
 	}
 }
 
+// NormalizeNotificationImportance maps Unraid Dynamix's "normal" importance
+// level to "info" so filtering, deduplication, and bulk importance selection
+// treat "normal" and "info" consistently.
+func NormalizeNotificationImportance(importance string) string {
+	normalized := strings.ToLower(strings.TrimSpace(importance))
+	if normalized == "normal" {
+		return "info"
+	}
+	return normalized
+}
+
 // ValidateToolPolicyValue validates that a policy string is one of the supported values:
 // "default", "hidden", "read_only", "allow", "ask".
 // Delegates to domain.ValidateToolPolicyValue as the canonical source of truth.
@@ -767,4 +792,469 @@ func ValidateProcessQuery(sortBy, name, command, user string, pid *int, offset, 
 	default:
 		return fmt.Errorf("invalid sort_by %q: must be cpu, memory, pid, or name", sortBy)
 	}
+}
+
+const maxPluginInstallURLLen = 2048
+
+var (
+	pluginInstallFilenameRegex = regexp.MustCompile(`(?i)^[A-Za-z0-9_][A-Za-z0-9_.-]*\.plg$`)
+	pluginTargetNameRegex      = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9 _.-]{0,254}$`)
+)
+
+// ValidatePluginInstallURL validates a remote Unraid .plg install URL.
+// It enforces https:// only, requires a non-empty host and a safe .plg path
+// suffix, and rejects query strings, fragments, embedded credentials,
+// whitespace/control characters, path traversal, and loopback/link-local/
+// 0.0.0.0/8/unspecified/multicast SSRF targets.
+func ValidatePluginInstallURL(rawURL string) error {
+	if rawURL == "" {
+		return errors.New("plugin install URL cannot be empty")
+	}
+	if len(rawURL) > maxPluginInstallURLLen {
+		return fmt.Errorf("plugin install URL too long: maximum %d characters, got %d", maxPluginInstallURLLen, len(rawURL))
+	}
+	if strings.HasPrefix(rawURL, "-") {
+		return errors.New("invalid plugin install URL: must not start with a hyphen")
+	}
+	for _, r := range rawURL {
+		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) {
+			return errors.New("invalid plugin install URL: must not contain control characters or whitespace")
+		}
+	}
+	if strings.Contains(rawURL, "\\") {
+		return errors.New("invalid plugin install URL: must not contain backslashes")
+	}
+
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid plugin install URL: %w", err)
+	}
+	if err := ValidatePluginRedirectURL(u); err != nil {
+		return err
+	}
+	if u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(rawURL, "?#") {
+		return errors.New("invalid plugin install URL: query strings and fragments are not allowed")
+	}
+	if hasTraversalSegment(u.Path) || (u.RawPath != "" && hasTraversalSegment(u.RawPath)) {
+		return errors.New("invalid plugin install URL: path must not contain traversal segments")
+	}
+	if strings.Contains(u.Path, "\\") || strings.Contains(u.RawPath, "\\") {
+		return errors.New("invalid plugin install URL: path must not contain backslashes")
+	}
+	if !strings.HasSuffix(strings.ToLower(u.Path), ".plg") {
+		return errors.New("invalid plugin install URL: path must end with .plg")
+	}
+	filename := path.Base(u.Path)
+	if !pluginInstallFilenameRegex.MatchString(filename) {
+		return fmt.Errorf("invalid plugin install URL: invalid plugin filename %q", filename)
+	}
+	return nil
+}
+
+// ValidatePluginRedirectURL validates the scheme, credentials and host of a URL
+// reached while downloading a plugin manifest. Unlike the install URL, a
+// redirect target may have any path and a query string.
+func ValidatePluginRedirectURL(u *url.URL) error {
+	if u.Scheme != "https" {
+		return errors.New("invalid plugin install URL: scheme must be https")
+	}
+	if u.User != nil {
+		return errors.New("invalid plugin install URL: embedded credentials are not allowed")
+	}
+	if strings.Contains(u.Host, "%") {
+		return errors.New("invalid plugin install URL: host must not contain percent-encoding or zone identifiers")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return errors.New("invalid plugin install URL: host cannot be empty")
+	}
+	if strings.HasPrefix(host, "-") {
+		return errors.New("invalid plugin install URL: host must not start with a hyphen")
+	}
+	if isDisallowedPluginInstallHost(host) {
+		return fmt.Errorf("invalid plugin install URL: host %q is not allowed", host)
+	}
+	if ip := net.ParseIP(host); ip != nil && isDisallowedPluginInstallIP(ip) {
+		return fmt.Errorf("invalid plugin install URL: target IP %q is not allowed", host)
+	}
+	return nil
+}
+
+// ValidatePluginInstallHostIPs validates rawURL and resolves non-IP hosts with
+// lookupIP to block DNS rebinding toward loopback, link-local, unspecified, or
+// multicast addresses.
+func ValidatePluginInstallHostIPs(ctx context.Context, rawURL string, lookupIP func(context.Context, string) ([]net.IP, error)) error {
+	if err := ValidatePluginInstallURL(rawURL); err != nil {
+		return err
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid plugin install URL: %w", err)
+	}
+	host := u.Hostname()
+	if net.ParseIP(host) != nil || lookupIP == nil {
+		return nil
+	}
+	ips, err := lookupIP(ctx, host)
+	if err != nil {
+		return fmt.Errorf("failed to resolve plugin install host %q: %w", host, err)
+	}
+	if len(ips) == 0 {
+		return fmt.Errorf("plugin install host %q resolved to no IP addresses", host)
+	}
+	for _, ip := range ips {
+		if isDisallowedPluginInstallIP(ip) {
+			return fmt.Errorf("invalid plugin install URL: host %q resolved to disallowed IP address", host)
+		}
+	}
+	return nil
+}
+
+// PluginInstallFilenameFromURL extracts the validated .plg filename from a URL.
+func PluginInstallFilenameFromURL(rawURL string) (string, error) {
+	if err := ValidatePluginInstallURL(rawURL); err != nil {
+		return "", err
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", fmt.Errorf("invalid plugin install URL: %w", err)
+	}
+	return path.Base(u.Path), nil
+}
+
+func isDisallowedPluginInstallHost(host string) bool {
+	normalized := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	switch normalized {
+	case "localhost", "ip6-localhost", "ip6-loopback":
+		return true
+	}
+	return strings.HasSuffix(normalized, ".localhost")
+}
+
+// ValidatePluginInstallIP validates that addr is permitted for remote plugin
+// manifest downloads, blocking loopback, 0.0.0.0/8, link-local unicast and
+// multicast, unspecified, multicast, zoned, and IPv4-mapped IPv6 equivalents.
+func ValidatePluginInstallIP(addr netip.Addr) error {
+	if isDisallowedPluginInstallAddr(addr) {
+		return fmt.Errorf("target IP %q is not allowed", addr.String())
+	}
+	return nil
+}
+
+func isDisallowedPluginInstallAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return true
+	}
+	addr = addr.Unmap()
+	return !addr.IsValid() ||
+		(addr.Is4() && addr.As4()[0] == 0) ||
+		addr.IsLoopback() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsUnspecified() ||
+		addr.IsMulticast()
+}
+
+func isDisallowedPluginInstallIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
+	}
+	return isDisallowedPluginInstallAddr(addr)
+}
+
+func hasTraversalSegment(p string) bool {
+	for seg := range strings.SplitSeq(p, "/") {
+		if seg == ".." {
+			return true
+		}
+		if unescaped, err := url.PathUnescape(seg); err == nil && unescaped == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidatePluginTargetName validates a plugin name, stem, or .plg filename
+// passed by a caller to target an installed plugin for update or removal.
+func ValidatePluginTargetName(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("plugin name cannot be empty")
+	}
+	if len(name) > 255 {
+		return fmt.Errorf("plugin name too long: maximum 255 characters, got %d", len(name))
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("invalid plugin name: must not contain control characters")
+		}
+	}
+	if strings.Contains(name, "..") || strings.Contains(name, "/") || strings.Contains(name, "\\") {
+		return errors.New("invalid plugin name: must not contain path separators or traversal")
+	}
+	if strings.HasPrefix(name, "-") || strings.HasPrefix(name, ".") {
+		return errors.New("invalid plugin name: must not start with a hyphen or dot")
+	}
+	if !pluginTargetNameRegex.MatchString(name) {
+		return errors.New("invalid plugin name: contains unsupported characters")
+	}
+	return nil
+}
+
+// IsProtectedPluginName reports whether name (manifest name, .plg filename, or
+// stem) refers to a protected core Unraid plugin or the Management Agent itself.
+func IsProtectedPluginName(name string) bool {
+	s := strings.TrimSpace(name)
+	if len(s) >= 4 && strings.EqualFold(s[len(s)-4:], ".plg") {
+		s = s[:len(s)-4]
+	}
+	switch strings.ToLower(s) {
+	case "unraid-management-agent", "unraidserver", "unraidserver-", "dynamix":
+		return true
+	default:
+		return false
+	}
+}
+
+const (
+	// MaxTimezoneLength caps IANA timezone identifiers.
+	MaxTimezoneLength = 128
+	// MaxNTPServerLength caps individual NTP server entries to match Unraid's limit.
+	MaxNTPServerLength = 40
+	// ManualDateTimeLayout is the strict YYYY-MM-DD HH:mm:ss timestamp layout
+	// accepted by Unraid's emhttpd setDateTime form.
+	ManualDateTimeLayout = "2006-01-02 15:04:05"
+	minValidPort         = 1
+	maxValidPort         = 65535
+)
+
+// ValidateTimezone validates the syntax of a requested IANA timezone identifier.
+// It rejects empty or overly long values, "Local"/"custom", whitespace, control
+// characters, quotes/backslashes, leading/trailing slashes, traversal or dot
+// segments, and non-canonical paths.
+func ValidateTimezone(tz string) error {
+	if tz == "" || len(tz) > MaxTimezoneLength {
+		return fmt.Errorf("time_zone must be between 1 and %d characters", MaxTimezoneLength)
+	}
+	if strings.EqualFold(tz, "local") || strings.EqualFold(tz, "custom") {
+		return fmt.Errorf("time_zone %q is not allowed", tz)
+	}
+	if strings.HasPrefix(tz, "/") || strings.HasSuffix(tz, "/") || strings.Contains(tz, "..") || strings.Contains(tz, "//") {
+		return fmt.Errorf("invalid time_zone %q", tz)
+	}
+	if tz == "." || path.Clean(tz) != tz {
+		return fmt.Errorf("invalid time_zone %q", tz)
+	}
+	for seg := range strings.SplitSeq(tz, "/") {
+		if seg == "" || strings.HasPrefix(seg, ".") {
+			return fmt.Errorf("invalid time_zone %q", tz)
+		}
+	}
+	for _, r := range tz {
+		if unicode.IsSpace(r) || r < 0x20 || r == 0x7f {
+			return errors.New("time_zone contains invalid whitespace or control characters")
+		}
+		if !isTimezoneChar(r) {
+			return errors.New("time_zone contains disallowed character")
+		}
+	}
+	return nil
+}
+
+func isTimezoneChar(r rune) bool {
+	return (r >= 'A' && r <= 'Z') ||
+		(r >= 'a' && r <= 'z') ||
+		(r >= '0' && r <= '9') ||
+		r == '/' || r == '_' || r == '-' || r == '+' || r == '.'
+}
+
+// ValidateNTPServer validates a single non-empty NTP server address.
+// It rejects empty values, values exceeding 40 characters, whitespace, quotes,
+// backslashes, control or non-ASCII characters, and requires either a valid
+// IP address (without IPv6 zone identifier) or an RFC-compliant hostname.
+func ValidateNTPServer(server string) error {
+	if server == "" {
+		return errors.New("NTP server cannot be empty")
+	}
+	for _, r := range server {
+		if r < 0x20 || r >= 0x7f || unicode.IsSpace(r) || r == '"' || r == '\'' || r == '\\' {
+			return errors.New("contains disallowed whitespace, control, quote, or non-ASCII character")
+		}
+	}
+	if len(server) > MaxNTPServerLength {
+		return fmt.Errorf("exceeds maximum length of %d characters", MaxNTPServerLength)
+	}
+
+	if addr, err := netip.ParseAddr(server); err == nil {
+		if addr.Zone() != "" {
+			return errors.New("IPv6 zone identifiers are not allowed")
+		}
+		return nil
+	}
+
+	if !isValidStrictHostname(server) {
+		return fmt.Errorf("invalid hostname or IP address %q", server)
+	}
+	return nil
+}
+
+func isValidStrictHostname(host string) bool {
+	if host == "" || len(host) > 253 || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			ch := label[i]
+			isAlphaNum := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+			if i == 0 || i == len(label)-1 {
+				if !isAlphaNum {
+					return false
+				}
+			} else if !isAlphaNum && ch != '-' {
+				return false
+			}
+		}
+	}
+	// Reject all-numeric final labels (e.g., "12345" or malformed IPv4 "999.999.999.999").
+	lastLabel := labels[len(labels)-1]
+	allDigits := true
+	for i := 0; i < len(lastLabel); i++ {
+		if lastLabel[i] < '0' || lastLabel[i] > '9' {
+			allDigits = false
+			break
+		}
+	}
+	return !allDigits
+}
+
+// ValidateManualDateTime validates a manual date/time string in strict
+// YYYY-MM-DD HH:mm:ss format representing a real calendar timestamp.
+func ValidateManualDateTime(ts string) (time.Time, error) {
+	if len(ts) != len(ManualDateTimeLayout) {
+		return time.Time{}, errors.New("manual_date_time must match YYYY-MM-DD HH:mm:ss")
+	}
+	parsed, err := time.Parse(ManualDateTimeLayout, ts)
+	if err != nil || parsed.Format(ManualDateTimeLayout) != ts {
+		return time.Time{}, errors.New("manual_date_time must be a valid calendar timestamp (YYYY-MM-DD HH:mm:ss)")
+	}
+	return parsed, nil
+}
+
+// ValidatePort validates that port is within the valid TCP/UDP range (1..65535).
+func ValidatePort(port int) error {
+	if port < minValidPort || port > maxValidPort {
+		return fmt.Errorf("port must be between %d and %d, got %d", minValidPort, maxValidPort, port)
+	}
+	return nil
+}
+
+const (
+	// MaxArraySlotNameLength caps canonical Unraid array slot identifiers (e.g., disk1, parity, parity2).
+	MaxArraySlotNameLength = 64
+	// MaxArraySlotDiskIDLength caps Unraid devs.ini disk identifiers (e.g., WDC_WD120EFBX-68B0EN0_SERIAL).
+	MaxArraySlotDiskIDLength = 256
+)
+
+// ValidateArraySlotName validates an Unraid array slot identifier (e.g., "disk1",
+// "parity", "parity2"). It rejects empty values, overlength names, path
+// separators or traversal sequences, whitespace, control characters, and any
+// characters outside [A-Za-z0-9_-].
+func ValidateArraySlotName(slot string) error {
+	if slot == "" {
+		return errors.New("slot name must not be empty")
+	}
+	if len(slot) > MaxArraySlotNameLength {
+		return fmt.Errorf("slot name exceeds maximum length of %d", MaxArraySlotNameLength)
+	}
+	if strings.Contains(slot, "..") || strings.Contains(slot, "/") || strings.Contains(slot, "\\") {
+		return fmt.Errorf("slot name %q must not contain path separators or traversal sequences", slot)
+	}
+	for i := 0; i < len(slot); i++ {
+		ch := slot[i]
+		isAlphaNum := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+		if !isAlphaNum && ch != '_' && ch != '-' {
+			return fmt.Errorf("slot name %q contains invalid characters", slot)
+		}
+	}
+	return nil
+}
+
+// ValidateArraySlotDiskID validates an Unraid array slot assignment disk_id
+// (as found in devs.ini). Live membership in devs.ini is verified by the
+// controller; this validator guards against empty or whitespace-padded inputs,
+// overlength values, path separators or traversal sequences, and control
+// characters including null bytes.
+func ValidateArraySlotDiskID(diskID string) error {
+	if strings.TrimSpace(diskID) == "" {
+		return errors.New("disk_id must not be empty")
+	}
+	if strings.TrimSpace(diskID) != diskID {
+		return errors.New("disk_id must not have leading or trailing whitespace")
+	}
+	if len(diskID) > MaxArraySlotDiskIDLength {
+		return fmt.Errorf("disk_id exceeds maximum length of %d", MaxArraySlotDiskIDLength)
+	}
+	if strings.Contains(diskID, "..") || strings.Contains(diskID, "/") || strings.Contains(diskID, "\\") {
+		return errors.New("disk_id must not contain path separators or traversal sequences")
+	}
+	for i := 0; i < len(diskID); i++ {
+		if diskID[i] < 0x20 || diskID[i] == 0x7f {
+			return errors.New("disk_id contains invalid control characters")
+		}
+	}
+	return nil
+}
+
+const (
+	// MinFlashBackupCompressionLevel is the lowest valid ZIP compression level (store only).
+	MinFlashBackupCompressionLevel = 0
+	// MaxFlashBackupCompressionLevel is the highest valid ZIP compression level.
+	MaxFlashBackupCompressionLevel = 9
+)
+
+// ValidateFlashBackupCompressionLevel validates that a flash backup ZIP
+// compression level is within the inclusive range [0, 9].
+func ValidateFlashBackupCompressionLevel(level int) error {
+	if level < MinFlashBackupCompressionLevel || level > MaxFlashBackupCompressionLevel {
+		return fmt.Errorf("compression level must be between %d and %d, got %d",
+			MinFlashBackupCompressionLevel, MaxFlashBackupCompressionLevel, level)
+	}
+	return nil
+}
+
+// ValidateFlashBackupDestinationPath validates the user-supplied destination_dir
+// path string for a local flash drive backup before filesystem resolution.
+// It rejects empty/whitespace values, null bytes (CWE-158), ASCII control
+// characters, non-absolute paths, and ".." path traversal segments (CWE-22).
+func ValidateFlashBackupDestinationPath(rawDest, mountRoot string) error {
+	if rawDest == "" || strings.TrimSpace(rawDest) == "" {
+		return errors.New("destination_dir is required")
+	}
+	if strings.ContainsRune(rawDest, '\x00') {
+		return errors.New("destination_dir contains null byte")
+	}
+	for _, r := range rawDest {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("destination_dir contains invalid control characters")
+		}
+	}
+	if !filepath.IsAbs(rawDest) {
+		if mountRoot != "" {
+			return fmt.Errorf("destination_dir must be an absolute path under %s/", mountRoot)
+		}
+		return errors.New("destination_dir must be an absolute path")
+	}
+	for seg := range strings.SplitSeq(filepath.ToSlash(rawDest), "/") {
+		if seg == ".." {
+			return errors.New("destination_dir must not contain path traversal segments")
+		}
+	}
+	return nil
 }

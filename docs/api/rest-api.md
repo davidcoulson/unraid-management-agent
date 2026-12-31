@@ -38,11 +38,80 @@ Use this guide to send requests to the Unraid Management Agent. Open `/swagger/`
 
 ## Authentication
 
-If you set `API_TOKEN`, send `Authorization: Bearer <token>` on protected requests. The agent keeps `/api/v1/health` and `/swagger/` open.
+Bearer authentication activates automatically whenever either the legacy `API_TOKEN` is configured **or** at least one non-revoked managed API token exists in `/boot/config/plugins/unraid-management-agent/tokens.json`. Send `Authorization: Bearer <token>` on every protected request (including `/api/v1/ws`, `/mcp`, and `/mcp-stateless`). The agent keeps `GET /api/v1/health` and `/swagger/` open. Expired tokens still count, so expiry never opens the API; revoke them, or set `API_TOKEN` to regain access if every admin token has expired.
 
-Without a token, the agent permits `GET`, `HEAD`, and `OPTIONS` requests. It returns `403 Forbidden` for network writes unless you enable `ALLOW_UNAUTHENTICATED_WRITES`. See [Authentication](../guides/configuration.md#authentication). For request examples that omit the header, add it before you send a protected request.
+Without any configured token, the agent permits `GET`, `HEAD`, and `OPTIONS` requests and WebSocket subscriptions. It returns `403 Forbidden` for network writes unless you enable `ALLOW_UNAUTHENTICATED_WRITES` (high-impact credential-gated routes such as `/api/v1/auth/tokens*`, `/api/v1/system/flash/backup`, `/api/v1/array/slots/*`, plugin lifecycle mutations, and Community Applications installs always require a verified bearer token). See [Authentication](../guides/configuration.md#authentication) and [ADR 0009](../adr/0009-scoped-api-tokens-and-rbac.md).
 
-**Security Note**: Use HTTPS when sending a token over untrusted networks, and keep the API on trusted networks.
+### Roles and Operator Domains
+
+Legacy `API_TOKEN` always authenticates as an implicit `admin` principal (`legacy: true`). Managed API tokens (`uma_...`) store only SHA-256 hashes at rest and enforce one of three roles:
+
+| Role        | Permitted Access                                                                                                                                                          | Denied (`403 Forbidden`)                                                                                                                                                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read_only` | All monitoring `GET` endpoints, `/metrics`, `/api/v1/ws`, `/api/v1/auth/me`, and read-only MCP tools (plus read/dry-run mode on `system_health_report` and `run_runbook`) | `GET /api/v1/system/flash/backup`, `/api/v1/auth/tokens*`, all mutating REST routes, and all write/admin MCP tools                                                                                                                                        |
+| `operator`  | Everything in `read_only` plus operational write routes and MCP tools, optionally restricted to a `domains` allowlist (empty = all operator domains)                      | `admin`-only endpoints (`/api/v1/auth/tokens*`, `GET`/`POST /api/v1/system/flash/backup`, ADR 0007 `.plg` plugin lifecycle mutations, `PUT`/`DELETE /api/v1/array/slots/{slot}`, `PUT /api/v1/mcp/tool-policy`) and any operator domain outside `domains` |
+| `admin`     | Full access across all REST endpoints, WebSocket, and MCP tools                                                                                                           | None (subject to global read-only mode / MCP tool policies where applicable)                                                                                                                                                                              |
+
+Canonical `operator` domains (`15` exact values):
+
+| Domain          | Scope                                                                                                                                                                                                                                                             |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docker`        | Container lifecycle, updates, autostart, networks, and Community Applications install plans                                                                                                                                                                       |
+| `vm`            | VM lifecycle, cloning, and snapshots                                                                                                                                                                                                                              |
+| `array`         | Array start/stop, parity check controls, and clear-disk-stats                                                                                                                                                                                                     |
+| `disks`         | Disk spin-up / spin-down                                                                                                                                                                                                                                          |
+| `shares`        | Share config edits and Unassigned Devices remote share mount/unmount                                                                                                                                                                                              |
+| `services`      | Transient system service start/stop/restart                                                                                                                                                                                                                       |
+| `notifications` | Notification create, archive, unarchive, and purge                                                                                                                                                                                                                |
+| `settings`      | System settings, persistent time/NTP, SSH settings, and UPS settings (`PUT /api/v1/settings/ups` accepts `ups` or `settings`)                                                                                                                                     |
+| `ups`           | Built-in `apcupsd` UPS configuration (`PUT /api/v1/settings/ups` and MCP `update_ups_config`)                                                                                                                                                                     |
+| `system`        | Reboot/shutdown, fan control, CPU governor, kernel tuning, plugin update refresh, MQTT publish/test, and autonomous agent sessions (mutating agent tools, approvals, and `auto_approve_tool` confirmations also require each tool's target domain, e.g. `docker`) |
+| `scripts`       | User Scripts execution and reading script bodies over MCP (`get_user_script`)                                                                                                                                                                                     |
+| `alerts`        | Alert rule/template management (`action://` channels also require the target domain, e.g. `docker` or `vm`, or `admin` for unknown actions)                                                                                                                       |
+| `watchdog`      | Health check management and execution (`on_fail` remediation actions such as `restart_container:*` also require the target domain, e.g. `docker`, or `admin` for unknown actions)                                                                                 |
+| `collectors`    | Runtime collector enable/disable and interval updates                                                                                                                                                                                                             |
+| `logs`          | Reserved canonical domain (all current log endpoints are `GET` / `read_only`)                                                                                                                                                                                     |
+
+### Token Management & Principal Inspection Endpoints
+
+All `/api/v1/auth/*` responses set `Cache-Control: no-store` and `Pragma: no-cache`. Token management is **REST-only** — zero MCP tools exist for creating, listing, or revoking API tokens.
+
+#### `GET /api/v1/auth/me`
+
+Returns the effective principal for the presented bearer token (`read_only`, `operator`, `admin`, or legacy `API_TOKEN`). Returns `401 Unauthorized` with `WWW-Authenticate` when unauthenticated.
+
+```json
+{
+  "id": "tok_0000000000000002",
+  "name": "home-assistant",
+  "role": "operator",
+  "domains": ["docker", "vm"],
+  "legacy": false
+}
+```
+
+#### `GET /api/v1/auth/tokens` (`admin` only)
+
+Lists safe metadata for all managed API tokens alongside `legacy_api_token_configured`. Never returns plaintext tokens or SHA-256 hashes.
+
+#### `POST /api/v1/auth/tokens` (`admin` only)
+
+Creates a new managed API token and returns the plaintext `uma_...` token **once** with `201 Created`. Rejects unknown JSON fields, duplicate active names (case-insensitive), non-operator `domains`, non-canonical domains, and non-future `expires_at` values with `400 Bad Request`.
+
+```json
+{
+  "name": "home-assistant",
+  "role": "operator",
+  "domains": ["docker", "vm"],
+  "expires_at": "2027-01-01T00:00:00Z"
+}
+```
+
+#### `DELETE /api/v1/auth/tokens/{id}` (`admin` only)
+
+Revokes a managed API token by ID (`200 OK`; idempotent if already revoked; `404 Not Found` if unknown). Returns `409 Conflict` if revoking the token would remove the last active non-expired `admin` token while no legacy `API_TOKEN` is configured.
+
+**Security Note**: Use HTTPS when sending a token over untrusted networks, and keep the API on trusted networks. Plaintext `uma_*` tokens and SHA-256 token hashes are never written to logs or diagnostics bundles.
 
 ---
 
@@ -70,9 +139,12 @@ See [the versioned producer fixtures](../../contracts/README.md) for wire exampl
 ### HTTP Status Codes
 
 - `200 OK` - Request successful
+- `201 Created` - Resource created (e.g., new scoped API token or notification)
 - `400 Bad Request` - Invalid request parameters
+- `401 Unauthorized` - Missing, invalid, expired, or revoked bearer token
+- `403 Forbidden` - Authenticated token lacks the required role or operator domain, or writes are locked
 - `404 Not Found` - Resource not found
-- `409 Conflict` - Resource state conflict (e.g., starting already-started array)
+- `409 Conflict` - Resource state conflict (e.g., starting already-started array or revoking the last active admin token without legacy `API_TOKEN`)
 - `500 Internal Server Error` - Server error
 
 ### Error Response Format
@@ -792,6 +864,25 @@ Get system information including CPU, memory, temperatures, and uptime.
     "cpu0": 0.5,
     "cpu1": 0.3
   },
+  "cpu_breakdown": {
+    "user": 25.4,
+    "nice": 0.2,
+    "system": 8.1,
+    "idle": 62.5,
+    "iowait": 2.3,
+    "irq": 0.1,
+    "softirq": 1.2,
+    "steal": 0.2,
+    "guest": 0
+  },
+  "cpu_packages": [
+    {
+      "id": 0,
+      "name": "package-0",
+      "power_watts": 42.5,
+      "temp_celsius": 48
+    }
+  ],
   "cpu_temp_celsius": 36,
   "ram_usage_percent": 41.82,
   "ram_total_bytes": 33328332800,
@@ -853,6 +944,8 @@ Get system information including CPU, memory, temperatures, and uptime.
 - `cpu_per_core_usage`: Per-core CPU usage map (optional), from the same snapshot as `cpu_usage_percent`.
   New cores and reset counters use the since-boot average. Zero deltas retain the previous reading and baseline.
   Failed CPU reads preserve the baseline, so the next successful reading spans the gap.
+- `cpu_breakdown`: Optional `/proc/stat` CPU state breakdown (`user`, `nice`, `system`, `idle`, `iowait`, `irq`, `softirq`, `steal`, `guest`) computed over the same collection window as `cpu_usage_percent` (omitted when unavailable).
+- `cpu_packages`: Optional per-socket CPU package telemetry array (`id`, `name`, optional `power_watts` from Intel RAPL, optional `temp_celsius` from `hwmon`/`sensors`, omitted when unavailable).
 - `cpu_temp_celsius`: CPU temperature in Celsius
 - `ram_usage_percent`: RAM usage percentage
 - `ram_total_bytes`: Total RAM in bytes
@@ -1302,6 +1395,62 @@ Get parity check history.
 
 ---
 
+### PUT /array/slots/{slot}
+
+Assign an assignable drive from Unraid's native `devs.ini` to a canonical stopped-array Data or Parity slot (`disk1`, `parity`, `parity2`, etc.) via `emhttpd`.
+
+- **Authentication**: Requires a **verified bearer API token** even when `ALLOW_UNAUTHENTICATED_WRITES=true`; unauthenticated callers and read-only mode are rejected with `403 Forbidden` (`Cache-Control: no-store`).
+- **Scope**: Strictly limited to `Data` and `Parity` array slots while the array is stopped (`fsState == "Stopped"` in `var.ini`, as in the WebGUI; `mdState == "STOPPED"` only if `fsState` is absent). This includes stopped arrays whose `mdState` is `NEW_ARRAY`, `RECON_DISK`, `DISABLE_DISK`, or `ERROR:*`. Non-array slots (`Flash`, `Boot`, `Cache`) and arrays in any other state (including `Starting` and `Stopping`) return `409 Conflict`. Unknown slots return `404 Not Found`.
+- **Guardrails**: Occupied slots require `"force": true`; `Parity` slots require `"allow_parity": true`; `disk_id` must match an entry in live `devs.ini` verbatim. A parity disk smaller than an assigned data disk, or a data disk larger than an assigned parity disk, returns `409 Conflict` even with `force`; disks whose size is unknown are not compared.
+- **REST-only**: Intentionally excluded from MCP.
+
+**Request Body**:
+
+```json
+{
+  "disk_id": "WDC_WD120EFBX-68B0EN0_WD-ABC123",
+  "force": false,
+  "allow_parity": false
+}
+```
+
+**Response (`200 OK`)**:
+
+```json
+{
+  "slot": "disk1",
+  "idx": 1,
+  "role": "data",
+  "disk_id": "WDC_WD120EFBX-68B0EN0_WD-ABC123",
+  "device": "sde",
+  "timestamp": "2026-12-29T12:00:00Z"
+}
+```
+
+---
+
+### DELETE /array/slots/{slot}
+
+Unassign (clear) a canonical stopped-array Data or Parity slot via `emhttpd`.
+
+- **Authentication & Scope**: Same verified-bearer `403 Forbidden` (`Cache-Control: no-store`) and stopped-array `Data`/`Parity` guardrails as `PUT /array/slots/{slot}`.
+- **Request Body (optional)**: Omit or send `{}` for Data slots; send `{"allow_parity": true}` for Parity slots.
+
+**Response (`200 OK`)**:
+
+```json
+{
+  "slot": "disk2",
+  "idx": 2,
+  "role": "data",
+  "disk_id": "",
+  "device": "",
+  "timestamp": "2026-12-29T12:00:00Z"
+}
+```
+
+---
+
 ## Disks
 
 ### GET /disks
@@ -1374,6 +1523,10 @@ List all disks in the system.
   Prometheus disk temperature metrics label flash as `type="Flash"` (cache/pool remain `SSD`).
 - `spin_state`: From `disks.ini` `spundown`: `0` → `active`, `1` → `standby`, missing/other → `unknown`.
   Omitted for empty slots. Temperature and device probes do not determine spin state.
+- `firmware_revision`: Drive firmware revision from kernel-only `lsblk -J` (optional, zero spin-up)
+- `interface_type`: Normalized drive transport (`sata`, `sas`, `nvme`, `usb`, `unknown`) from `lsblk -J` with `disks.ini` `transport` fallback (optional). SATA disks behind a SAS HBA are reported as `sata`
+- `bytes_per_sector`: Logical sector size in bytes from `lsblk -J` (e.g., `512` or `4096`, optional)
+- `partitions`: Kernel partition list from `lsblk -J` (`name`, `size_bytes`, optional `fs_type` omitted for raw/unformatted partitions, optional `part_label`, optional `part_type`)
 - `smart_attributes`: SMART attribute details (optional)
 - `power_on_hours`: Total power-on hours (optional)
 - `power_cycle_count`: Number of power cycles (optional)
@@ -1381,7 +1534,45 @@ List all disks in the system.
 - `usage_percent`: `fsUsed / fsSize × 100` when source capacity is present and `fsSize > 0` (optional).
   `fsSize` is filesystem capacity (KiB × 1024).
 
-**Note**: An unavailable temperature does not establish standby state. Reading these INI fields does not wake disks.
+**Note**: An unavailable temperature does not establish standby state. Reading these INI fields and running kernel-only `lsblk` does not wake standby disks.
+
+---
+
+### GET /disks/assignable
+
+List physical drives reported in Unraid's native `/var/local/emhttp/devs.ini` as unassigned and eligible for array or pool slot assignment, enriched with a single kernel-only `lsblk -J` call without waking standby disks. Works independently of whether the Unassigned Devices plugin is installed.
+
+- Returns `200 OK` with `{"disks": [], "count": 0, "timestamp": "..."}` when `devs.ini` is readable with no entries.
+- Returns `503 Service Unavailable` when `devs.ini` is missing or unreadable.
+
+**Response (`200 OK`)**:
+
+```json
+{
+  "disks": [
+    {
+      "id": "WDC_WD120EFBX-68B0EN0_WD-WMC4N0123456",
+      "name": "dev1",
+      "device": "sde",
+      "model": "WDC WD120EFBX-68B0EN0",
+      "serial_number": "WD-WMC4N0123456",
+      "size_bytes": 12000138625024,
+      "interface_type": "sata",
+      "bytes_per_sector": 512,
+      "firmware_revision": "83.00A83",
+      "partitions": [
+        {
+          "name": "sde1",
+          "size_bytes": 12000137576448,
+          "part_type": "0fc63daf-8483-4772-8e79-3d69d8477de4"
+        }
+      ]
+    }
+  ],
+  "count": 1,
+  "timestamp": "2026-12-29T12:00:00Z"
+}
+```
 
 ---
 
@@ -2001,6 +2192,78 @@ files over 2 MiB, or files outside the allowlisted icon directories.
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -o plex.png http://192.168.20.21:8043/api/v1/docker/plex/icon
 ```
+
+---
+
+### GET /docker/{id}/logs/stream
+
+Stream live stdout/stderr (or TTY) logs from a Docker container over Server-Sent Events (`text/event-stream`).
+
+**Path Parameters**:
+
+| Parameter | Type   | Required | Description          | Examples               |
+| --------- | ------ | -------- | -------------------- | ---------------------- |
+| `id`      | string | Yes      | Container ID or name | `plex`, `fedcb3e1ba1f` |
+
+**Query Parameters**:
+
+| Parameter    | Type    | Required | Description                                                                        | Default |
+| ------------ | ------- | -------- | ---------------------------------------------------------------------------------- | ------- |
+| `lines`      | integer | No       | Initial tail lines (`0`-`500`; `0` streams new output only)                        | `50`    |
+| `since`      | string  | No       | Only logs since this timestamp (RFC3339/RFC3339Nano or non-negative Unix seconds)  | —       |
+| `timestamps` | boolean | No       | Include parsed RFC3339Nano `timestamp` field on each `event: log` (`true`/`false`) | `false` |
+
+**Response Headers**:
+
+- `Content-Type: text/event-stream`
+- `Cache-Control: no-cache`
+- `Connection: keep-alive`
+- `X-Accel-Buffering: no`
+
+**SSE Event Types**:
+
+- `event: log` — JSON object `{"stream":"stdout"|"stderr"|"tty","line":"...","timestamp":"...","truncated":true}` (`timestamp` is present when `timestamps=true`; `truncated` is included only when a line exceeds 64 KiB and is safely truncated at a UTF-8 boundary)
+- `event: heartbeat` — Periodic keepalive every 20 seconds: `{"timestamp":"2026-05-01T10:00:20Z"}`
+- `event: eof` — Emitted after flushing any trailing partial line when the container log stream ends: `{"reason":"stream_ended","timestamp":"2026-05-01T10:01:00Z"}`
+- `event: error` — Emitted if a daemon or stream read error occurs after streaming begins: `{"error":"...","timestamp":"2026-05-01T10:01:00Z"}`
+
+**Pre-Stream Error Responses** (`application/json` `dto.Response`):
+
+- `400 Bad Request` — Invalid container reference or query parameter
+- `401 Unauthorized` — Missing or invalid Bearer token when `API_TOKEN` is configured
+- `404 Not Found` — Container not found
+- `429 Too Many Requests` — Global concurrent SSE stream limit (`16`, shared with `GET /logs/{filename}/stream`) reached
+- `500 Internal Server Error` — Failed to open Docker container log stream
+
+**Example**:
+
+```bash
+curl -N -H "Authorization: Bearer $TOKEN" \
+  "http://192.168.20.21:8043/api/v1/docker/plex/logs/stream?lines=50&timestamps=true"
+```
+
+---
+
+### PUT /docker/autostart
+
+Replace Unraid's Docker autostart list in the requested order. Containers the list does not name stop
+autostarting and are returned in `removed`, so include every container that must keep starting
+automatically. The autostart file is removed when no entry has `auto_start: true`.
+
+**Request Body**:
+
+```json
+{
+  "containers": [
+    { "id": "plex", "auto_start": true, "wait_seconds": 30 },
+    { "id": "sonarr", "auto_start": true },
+    { "id": "radarr", "auto_start": false }
+  ]
+}
+```
+
+`wait_seconds` (`0..3600`) is optional: when omitted, the container keeps its existing wait delay; `0` clears it.
+Invalid or duplicate references return `400`, and unknown containers return `404`, without changing the file.
 
 ---
 
@@ -2890,6 +3153,95 @@ curl http://192.168.20.21:8043/api/v1/network/cards
 
 ---
 
+### GET /hardware/pci
+
+List host PCI devices discovered directly from Linux sysfs (`/sys/bus/pci/devices`), including IOMMU group, active kernel driver, live VFIO binding state (`driver == "vfio-pci"`), and Unraid `/boot/config/vfio-pci.cfg` configuration, optionally enriched with friendly vendor/device/class names from `lspci -Dmm`. Degrades gracefully to hex IDs when `lspci` or `vfio-pci.cfg` is unavailable.
+
+**Query Parameters**:
+
+| Parameter   | Type    | Required | Description                                                                                 | Default |
+| ----------- | ------- | -------- | ------------------------------------------------------------------------------------------- | ------- |
+| `vfio_only` | boolean | No       | When `true`, return only VFIO-bound or VFIO-configured PCI devices (`400` on invalid value) | `false` |
+
+**Response (200 OK)**:
+
+```json
+{
+  "devices": [
+    {
+      "address": "0000:00:00.0",
+      "vendor_id": "8086",
+      "device_id": "191f",
+      "class_code": "060000",
+      "vendor_name": "Intel Corporation",
+      "device_name": "Xeon Host Bridge",
+      "class_name": "Host bridge",
+      "iommu_group": 0,
+      "vfio_bound": false,
+      "vfio_configured": false
+    },
+    {
+      "address": "0000:01:00.0",
+      "vendor_id": "10de",
+      "device_id": "1b80",
+      "class_code": "030000",
+      "vendor_name": "NVIDIA Corporation",
+      "device_name": "GP104 [GeForce GTX 1080]",
+      "class_name": "VGA compatible controller",
+      "iommu_group": 12,
+      "driver": "vfio-pci",
+      "vfio_bound": true,
+      "vfio_configured": true
+    }
+  ],
+  "count": 2,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
+```
+
+**Example**:
+
+```bash
+curl "http://192.168.20.21:8043/api/v1/hardware/pci?vfio_only=true"
+```
+
+---
+
+### GET /hardware/usb
+
+List attached host USB devices discovered directly from Linux sysfs (`/sys/bus/usb/devices`, excluding interface sub-entries containing `:`), optionally enriched with descriptions from `lsusb`. USB serial numbers are intentionally excluded for privacy. Degrades gracefully when `lsusb` is unavailable.
+
+**Response (200 OK)**:
+
+```json
+{
+  "devices": [
+    {
+      "bus": 1,
+      "device": 2,
+      "vendor_id": "0781",
+      "product_id": "5567",
+      "manufacturer": "SanDisk",
+      "product": "Cruzer Blade",
+      "description": "SanDisk Corp. Cruzer Blade",
+      "speed": "480",
+      "class": "00",
+      "max_power": "200mA"
+    }
+  ],
+  "count": 1,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
+```
+
+**Example**:
+
+```bash
+curl http://192.168.20.21:8043/api/v1/hardware/usb
+```
+
+---
+
 ## Collector Management
 
 The agent runs multiple collectors that gather data at configurable intervals. These endpoints allow runtime management of collectors without restarting the agent.
@@ -3280,6 +3632,53 @@ Retrieve a specific log file by filename.
 
 ---
 
+### GET /logs/{filename}/stream
+
+Stream an initial tail followed by live appended lines from an allowlisted Unraid system or plugin log file over Server-Sent Events (`text/event-stream`).
+
+**Path Parameters**:
+
+| Parameter  | Type   | Required | Description                                | Examples               |
+| ---------- | ------ | -------- | ------------------------------------------ | ---------------------- |
+| `filename` | string | Yes      | Log filename from the known-logs allowlist | `syslog`, `docker.log` |
+
+**Query Parameters**:
+
+| Parameter | Type    | Required | Description                                                  | Default |
+| --------- | ------- | -------- | ------------------------------------------------------------ | ------- |
+| `lines`   | integer | No       | Initial tail lines (`0`-`500`; `0` streams new appends only) | `50`    |
+
+**Response Headers**:
+
+- `Content-Type: text/event-stream`
+- `Cache-Control: no-cache`
+- `Connection: keep-alive`
+- `X-Accel-Buffering: no`
+
+**SSE Event Types**:
+
+- `event: log` — JSON object `{"line":"...","truncated":true}` (`truncated` is included only when a line exceeds 64 KiB and is safely truncated at a UTF-8 boundary)
+- `event: heartbeat` — Periodic keepalive every 20 seconds: `{"timestamp":"2026-05-01T10:00:20Z"}`
+- `event: rotated` — Emitted when the watched file is truncated in place (`"reason":"truncated"`) or renamed/replaced (`"reason":"rotated"`): `{"filename":"syslog","reason":"rotated","timestamp":"2026-05-01T10:01:00Z"}`
+- `event: error` — Emitted if a stream error occurs after streaming begins (for example, rotation to a non-regular file): `{"error":"...","timestamp":"2026-05-01T10:01:00Z"}`
+
+**Pre-Stream Error Responses** (`application/json` `dto.Response`):
+
+- `400 Bad Request` — Invalid filename, query parameter, or non-regular file target
+- `401 Unauthorized` — Missing or invalid Bearer token when `API_TOKEN` is configured
+- `404 Not Found` — Log file not in the known-logs allowlist or missing on disk
+- `429 Too Many Requests` — Global concurrent SSE stream limit (`16`, shared with `GET /docker/{id}/logs/stream`) reached
+- `500 Internal Server Error` — Failed to open or inspect the log file
+
+**Example**:
+
+```bash
+curl -N -H "Authorization: Bearer $TOKEN" \
+  "http://192.168.20.21:8043/api/v1/logs/syslog/stream?lines=50"
+```
+
+---
+
 ## Configuration
 
 ### GET /settings/system
@@ -3629,6 +4028,53 @@ Get comprehensive status of all Unraid network services.
 
 ---
 
+### GET /settings/ups
+
+Read Unraid's built-in `apcupsd` UPS configuration by merging `/boot/config/plugins/dynamix.apcupsd/dynamix.apcupsd.cfg`, `/etc/apcupsd/apcupsd.conf`, Unraid defaults, and live `rc.apcupsd` running state. Returns `503 Service Unavailable` when neither config file exists.
+
+**Response**:
+
+```json
+{
+  "enabled": true,
+  "running": true,
+  "ups_cable": "usb",
+  "custom_ups_cable": "",
+  "ups_type": "usb",
+  "device": "",
+  "override_ups_capacity": 1000,
+  "battery_level": 10,
+  "minutes": 10,
+  "timeout": 0,
+  "kill_ups": false,
+  "nis_ip": "0.0.0.0",
+  "net_server": "on",
+  "ups_name": "",
+  "model_name": "",
+  "timestamp": "2026-01-01T00:00:00Z"
+}
+```
+
+### PUT /settings/ups
+
+Apply a partial persistent update to Unraid's built-in `apcupsd` configuration (`/etc/apcupsd/apcupsd.conf`, `/boot/config/plugins/dynamix.apcupsd/dynamix.apcupsd.cfg`, `/etc/rc.d/rc.6` killpower hook, and `/etc/rc.d/rc.apcupsd` daemon lifecycle) with automatic transactional rollback on any write or daemon start failure.
+
+- Requires `Authorization: Bearer <API_TOKEN>` (when `API_TOKEN` is set) and enforces ADR 0005 write lock (`403 Forbidden` when network writes are locked).
+- Rejects empty `{}` payloads, unknown JSON fields, cross-field violations (`custom_ups_cable` required when `ups_cable == "custom"`, `device` required unless `ups_type` is `usb` or `modbus`), and directive injection with `400 Bad Request`.
+- Supports tri-state `override_ups_capacity`: omit to preserve current value, pass an integer `>= 0` to set, or pass explicit `null` to clear.
+- Returns `503 Service Unavailable` if `/etc/apcupsd/apcupsd.conf` or `/etc/rc.d/rc.apcupsd` is absent.
+
+**Request Example**:
+
+```bash
+curl -X PUT http://192.168.20.21:8043/api/v1/settings/ups \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"battery_level":20,"minutes":15,"kill_ups":true,"override_ups_capacity":null}'
+```
+
+---
+
 ### GET /array/parity-check/schedule
 
 Get parity check schedule configuration.
@@ -3779,6 +4225,69 @@ for the next scheduled `plugin_update` collector run.
 curl -X POST http://192.168.20.21:8043/api/v1/plugins/updates/refresh
 ```
 
+### Plugin Lifecycle Operations (Async)
+
+> **Authentication & Self-Protection (ADR 0007):** All plugin lifecycle mutation endpoints below require a verified `Authorization: Bearer <token>` header (`401 Unauthorized` with `WWW-Authenticate` even when `ALLOW_UNAUTHENTICATED_WRITES=true`) and return `403 Forbidden` in read-only mode. Mutations serialize against a single plugin-manager slot shared with native update checks (`409 Conflict` with active `operation_id` if another mutation is running) and refuse protected plugins (`unraid-management-agent`, `unRAIDServer`, `unRAIDServer-`, `dynamix`) with `409 Conflict` directing the operator to Unraid's native Plugin Manager. Progress and completion events broadcast over WebSocket on `plugin_operation_update`, followed by an automatic plugin inventory refresh on `plugin_updates_update`.
+
+#### POST /plugins/install
+
+Validate an HTTPS `.plg` URL (rejecting non-HTTPS, embedded credentials, path traversal, and loopback/link-local/unspecified/multicast literal or DNS-resolved hosts) and start an asynchronous plugin installation. Up to 5 redirects are followed to any public HTTPS URL, so GitHub release download URLs work. Returns `409 Conflict` if the plugin is already installed unless `"forced": true` is provided.
+
+**Request Body**:
+
+```json
+{
+  "url": "https://raw.githubusercontent.com/org/repo/main/example.plg",
+  "forced": false
+}
+```
+
+**Response (`202 Accepted`, `Location: /api/v1/plugins/operations/{id}`)**:
+
+```json
+{
+  "success": true,
+  "operation_id": "plgop_0123456789abcdef",
+  "message": "Plugin install started",
+  "operation": {
+    "id": "plgop_0123456789abcdef",
+    "action": "install",
+    "target": "example",
+    "filename": "example.plg",
+    "url": "https://raw.githubusercontent.com/org/repo/main/example.plg",
+    "status": "running",
+    "output": [],
+    "started_at": "2026-12-28T12:00:00Z",
+    "updated_at": "2026-12-28T12:00:00Z"
+  },
+  "timestamp": "2026-12-28T12:00:00Z"
+}
+```
+
+#### POST /plugins/{name}/update
+
+Resolve an installed user plugin by manifest name, runtime `.plg` symlink filename, or stem and start an asynchronous update (`202 Accepted` + `Location`). Refuses plugins with `update_incompatible` status, and plugins with `validation_failed` status unless optional JSON body `{"force": true}` is supplied (`409 Conflict`, code `plugin_update_blocked`). When no newer version is cached, the operation runs `plugin check` first; if the plugin is already up to date, it finishes as `succeeded` and says so in the last output line.
+
+#### POST /plugins/update-all
+
+Inspect installed plugins and sequentially update all non-protected plugins with `update_available` status in one tracked async operation (`202 Accepted` + `Location`), automatically skipping protected, incompatible, and validation-failed plugins with recorded reasons in `results`. When zero plugins are eligible, returns `200 OK` with a `PluginUpdateAllResponse` summary without starting a background operation.
+
+#### DELETE /plugins/{name}
+
+Resolve an installed user plugin by manifest name, runtime `.plg` symlink filename, or stem and start an asynchronous removal (`202 Accepted` + `Location`). A removal cannot be cancelled once it is running and is allowed up to 30 minutes. Returns `404 Not Found` if not installed and `409 Conflict` for protected plugins.
+
+#### GET /plugins/operations
+
+List active and recently completed in-memory plugin lifecycle operations, sorted newest-first (bounded to 50 completed operations with a 1-hour TTL; accessible in read-only mode).
+
+#### GET /plugins/operations/{id}
+
+Return status, timestamps, bounded output lines (max 500 lines at 4096 bytes per line), and any batch `results` for one tracked plugin operation (`404 Not Found` if unknown or expired; accessible in read-only mode).
+
+#### POST /plugins/operations/{id}/cancel
+
+Cancel a running plugin lifecycle operation and terminate its child Unix process group (`200 OK` on cancellation request, `404 Not Found` if unknown, `409 Conflict` if not running). A removal can only be cancelled while it is queued; once it is running, the request returns `409 Conflict` with code `operation_not_cancellable`. Package files that an interrupted install or update created in `/boot/config/plugins/<plugin>/` are deleted, so a retry downloads them again.
+
 ---
 
 ### GET /updates
@@ -3796,6 +4305,51 @@ Get OS and plugin update availability.
   "plugins_with_updates": ["unassigned.devices", "dynamix.docker.manager", "user.scripts"],
   "timestamp": "2025-10-03T13:41:13+10:00"
 }
+```
+
+---
+
+### GET /system/boot
+
+Read-only system boot device details, Unraid 7.3+ internal-boot eligibility flags parsed from `var.ini`, detection of booting from USB flash while an internal-boot GPT layout is already present on another non-USB drive, and non-USB assignable candidate drives with human-readable capacity and partition-erasure warnings. Degrades gracefully on older Unraid 6.12/7.2 releases by omitting 7.3+ keys when absent.
+
+**Response (200 OK — Unraid 7.3+)**:
+
+```json
+{
+  "device_type": "usb",
+  "device": "sda1",
+  "filesystem": "vfat",
+  "boot_eligible": true,
+  "enable_boot_transfer": true,
+  "boot_size_default_mib": 16384,
+  "array_stopped": true,
+  "reserved_names": ["flash", "user", "boot", "disk0"],
+  "booted_from_flash_with_internal_boot_setup": true,
+  "candidate_drives": [
+    {
+      "id": "Samsung_SSD_980_PRO_2TB_S5GXNX0R999999",
+      "name": "dev1",
+      "device": "nvme1n1",
+      "model": "Samsung SSD 980 PRO 2TB",
+      "serial_number": "S5GXNX0R999999",
+      "size_bytes": 2000398934016,
+      "interface_type": "nvme",
+      "eligible": true,
+      "warnings": ["Drive has 1 existing partition (nvme1n1p1); existing data will be erased if used for internal boot"]
+    }
+  ],
+  "drive_warnings": [
+    "nvme1n1: Drive has 1 existing partition (nvme1n1p1); existing data will be erased if used for internal boot"
+  ],
+  "timestamp": "2026-01-01T00:00:00Z"
+}
+```
+
+**Example**:
+
+```bash
+curl http://192.168.20.21:8043/api/v1/system/boot
 ```
 
 ---
@@ -3820,6 +4374,108 @@ Get USB flash boot drive health information.
 ```
 
 **Use Case**: Monitor flash drive space usage to prevent boot issues from a full flash drive.
+
+---
+
+### GET /system/flash/backup
+
+Stream a freshly built pure-Go ZIP archive of the Unraid USB flash drive (`/boot`) directly to the caller without staging temporary files in RAM or on disk. Works even while the array is stopped.
+
+> **Security:** Because `/boot` contains unredacted host secrets (`shadow`, SSH/SSL/WireGuard private keys, API tokens, and license `.key` files), this endpoint **strictly requires a verified bearer `API_TOKEN`**. When no API token is configured, it returns `403 Forbidden` with `Cache-Control: no-store` even if `ALLOW_UNAUTHENTICATED_WRITES=true`. Authenticated reads remain permitted when `READ_ONLY=true`.
+
+**Query Parameters**:
+
+| Parameter | Type    | Required | Description                                               | Default |
+| --------- | ------- | -------- | --------------------------------------------------------- | ------- |
+| `level`   | integer | No       | ZIP compression level (`0` = store only, `1–9` = deflate) | `6`     |
+
+**Excluded Entries**:
+
+- Top-level entries matching Unraid's native `flash_backup` skip list (`prev`, `previous`, `System Volume Information`, `.Trash-0`, `.Trashes`, `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems`, case-insensitive) and top-level `*-boot-backup-*.zip` files.
+- All symlinks and non-regular files (FIFOs, sockets, device nodes).
+
+**Response Headers (200 OK)**:
+
+- `Content-Type: application/zip`
+- `Content-Disposition: attachment; filename="<server>-v<version>-boot-backup-<YYYYMMDD-HHMMSS>.zip"`
+- `X-Content-Type-Options: nosniff`
+- `Cache-Control: no-store`
+- `X-Accel-Buffering: no`
+
+**Status Codes**:
+
+| Code  | Meaning                                                        |
+| ----- | -------------------------------------------------------------- |
+| `200` | Binary ZIP stream of `/boot`                                   |
+| `400` | Invalid `level` query parameter                                |
+| `401` | Missing or invalid bearer token when `API_TOKEN` is configured |
+| `403` | No verified bearer `API_TOKEN` configured                      |
+| `409` | Another flash backup is already in progress                    |
+| `503` | `/boot` is missing or unreadable (returned before ZIP headers) |
+
+**Example**:
+
+```bash
+curl -H "Authorization: Bearer $API_TOKEN" \
+  -J -O "http://192.168.20.21:8043/api/v1/system/flash/backup?level=6"
+```
+
+---
+
+### POST /system/flash/backup
+
+Create a pure-Go ZIP archive of `/boot` and atomically save it with `0600` permissions inside a validated existing directory strictly under `/mnt/`, returning archive metadata and a SHA-256 digest.
+
+> **Security:** Strictly requires a verified bearer `API_TOKEN` (returns `403 Forbidden` with `Cache-Control: no-store` when no token is configured, even if `ALLOW_UNAUTHENTICATED_WRITES=true`) and is disabled when `READ_ONLY=true`.
+
+**Request Body**:
+
+```json
+{
+  "destination_dir": "/mnt/user/backups/flash",
+  "compression_level": 6
+}
+```
+
+| Field               | Type    | Required | Description                                                                                                                                                    |
+| ------------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `destination_dir`   | string  | Yes      | Existing directory whose symlink-resolved canonical path lies strictly inside `/mnt/` on a mounted, persistent filesystem (not `tmpfs`, `ramfs`, or `overlay`) |
+| `compression_level` | integer | No       | ZIP compression level (`0` = store only, `1–9` = deflate; defaults to `6`)                                                                                     |
+
+**Response (200 OK)**:
+
+```json
+{
+  "filename": "tower-v7-2-0-boot-backup-20260101-000000.zip",
+  "path": "/mnt/user/backups/flash/tower-v7-2-0-boot-backup-20260101-000000.zip",
+  "size_bytes": 177,
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "duration_ms": 142,
+  "timestamp": "2026-01-01T00:00:00Z"
+}
+```
+
+**Status Codes**:
+
+| Code  | Meaning                                                                                                           |
+| ----- | ----------------------------------------------------------------------------------------------------------------- |
+| `200` | Backup archive saved atomically and verified; returns metadata JSON                                               |
+| `400` | Invalid JSON, invalid `compression_level`, or `destination_dir` outside `/mnt/` or not on a persistent filesystem |
+| `401` | Missing or invalid bearer token when `API_TOKEN` is configured                                                    |
+| `403` | No verified bearer `API_TOKEN` configured or agent is in read-only mode                                           |
+| `409` | Another flash backup is already in progress (shared single-flight lock)                                           |
+| `413` | Request body exceeds maximum size                                                                                 |
+| `503` | `/boot` is missing or unreadable                                                                                  |
+| `507` | Destination available space (`statfs`) is below 1.5x the included `/boot` size                                    |
+
+**Example**:
+
+```bash
+curl -X POST http://192.168.20.21:8043/api/v1/system/flash/backup \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"destination_dir":"/mnt/user/backups/flash","compression_level":6}'
+```
 
 ---
 
@@ -4426,70 +5082,80 @@ Prometheus exposition format endpoint for native Grafana integration.
 
 #### Available Metrics
 
-| Category     | Metric                                           | Type    | Labels                           | Description                                                               |
-| ------------ | ------------------------------------------------ | ------- | -------------------------------- | ------------------------------------------------------------------------- |
-| **System**   | `unraid_system_info`                             | Gauge   | hostname, version, agent_version | Unraid system information (always 1)                                      |
-|              | `unraid_system_uptime_seconds`                   | Gauge   | -                                | System uptime in seconds                                                  |
-|              | `unraid_cpu_usage_percent`                       | Gauge   | -                                | Current CPU usage percentage                                              |
-|              | `unraid_cpu_temperature_celsius`                 | Gauge   | -                                | CPU temperature                                                           |
-|              | `unraid_cpu_power_watts`                         | Gauge   | -                                | CPU package power (Intel RAPL); 0 when RAPL readings are not available    |
-|              | `unraid_dram_power_watts`                        | Gauge   | -                                | DRAM power (Intel RAPL); 0 when RAPL readings are not available           |
-|              | `unraid_memory_total_bytes`                      | Gauge   | -                                | Total system memory                                                       |
-|              | `unraid_memory_used_bytes`                       | Gauge   | -                                | Used system memory                                                        |
-|              | `unraid_memory_usage_percent`                    | Gauge   | -                                | Memory usage percentage                                                   |
-| **Array**    | `unraid_array_state`                             | Gauge   | -                                | Array state (1=started, 0=stopped)                                        |
-|              | `unraid_array_total_bytes`                       | Gauge   | -                                | Total array capacity                                                      |
-|              | `unraid_array_used_bytes`                        | Gauge   | -                                | Used array space                                                          |
-|              | `unraid_array_free_bytes`                        | Gauge   | -                                | Free array space                                                          |
-|              | `unraid_array_usage_percent`                     | Gauge   | -                                | Array usage percentage                                                    |
-|              | `unraid_array_capacity_sample_timestamp_seconds` | Gauge   | -                                | Unix time of the last capacity measurement; 0 when no sample is available |
-|              | `unraid_parity_valid`                            | Gauge   | -                                | Parity validity (1=valid, 0=invalid)                                      |
-|              | `unraid_parity_check_running`                    | Gauge   | -                                | 1 for a non-empty check status except `IDLE` or `idle`, else 0            |
-|              | `unraid_parity_check_progress`                   | Gauge   | -                                | Parity check progress (0-100)                                             |
-| **Disks**    | `unraid_disk_temperature_celsius`                | Gauge   | disk, device, type               | Disk temperature; `type` is `Flash`, `SSD` (cache or pool) or `HDD`       |
-|              | `unraid_disk_size_bytes`                         | Gauge   | disk, device                     | Disk total size                                                           |
-|              | `unraid_disk_used_bytes`                         | Gauge   | disk, device                     | Disk used space                                                           |
-|              | `unraid_disk_free_bytes`                         | Gauge   | disk, device                     | Disk free space                                                           |
-|              | `unraid_disk_status`                             | Gauge   | disk, device, status             | Disk status: 1 for `DISK_OK`, `OK` or an empty status, else 0             |
-|              | `unraid_disk_standby`                            | Gauge   | disk, device                     | Disk standby state                                                        |
-|              | `unraid_disk_smart_status`                       | Gauge   | disk, device                     | SMART status: 0 only for `FAILED`, else 1                                 |
-| **Docker**   | `unraid_docker_container_state`                  | Gauge   | name, id, image                  | Container state (1=running)                                               |
-|              | `unraid_docker_containers_total`                 | Gauge   | -                                | Total number of containers                                                |
-|              | `unraid_docker_containers_running`               | Gauge   | -                                | Number of running containers                                              |
-| **VMs**      | `unraid_vm_state`                                | Gauge   | name, uuid                       | VM state: 1 for `running`, 0 for all other states                         |
-|              | `unraid_vms_total`                               | Gauge   | -                                | Total number of VMs                                                       |
-|              | `unraid_vms_running`                             | Gauge   | -                                | Number of running VMs                                                     |
-| **UPS**      | `unraid_ups_status`                              | Gauge   | name, model                      | UPS status (1=online)                                                     |
-|              | `unraid_ups_battery_charge_percent`              | Gauge   | name                             | Battery charge percentage                                                 |
-|              | `unraid_ups_load_percent`                        | Gauge   | name                             | UPS load percentage                                                       |
-|              | `unraid_ups_runtime_seconds`                     | Gauge   | name                             | Remaining runtime                                                         |
-| **Shares**   | `unraid_share_used_bytes`                        | Gauge   | name                             | Measured share content; omitted when unknown                              |
-|              | `unraid_share_storage_used_bytes`                | Gauge   | name                             | Backing-storage used space                                                |
-|              | `unraid_share_storage_free_bytes`                | Gauge   | name                             | Backing-storage free space                                                |
-|              | `unraid_share_storage_total_bytes`               | Gauge   | name                             | Backing-storage capacity                                                  |
-|              | `unraid_shares_total`                            | Gauge   | -                                | Total number of shares                                                    |
-| **Services** | `unraid_service_enabled`                         | Gauge   | service                          | Service enabled state                                                     |
-|              | `unraid_service_running`                         | Gauge   | service                          | Service running state                                                     |
-| **GPU**      | `unraid_gpu_temperature_celsius`                 | Gauge   | gpu, name                        | GPU temperature                                                           |
-|              | `unraid_gpu_memory_temperature_celsius`          | Gauge   | gpu, name                        | GPU memory (VRAM) temperature                                             |
-|              | `unraid_gpu_utilization_percent`                 | Gauge   | gpu, name                        | GPU utilization                                                           |
-|              | `unraid_gpu_memory_used_bytes`                   | Gauge   | gpu, name                        | GPU memory used                                                           |
-|              | `unraid_gpu_memory_total_bytes`                  | Gauge   | gpu, name                        | GPU memory total                                                          |
-|              | `unraid_gpu_power_watts`                         | Gauge   | gpu, name                        | GPU power draw                                                            |
-| **Fans**     | `unraid_fan_rpm`                                 | Gauge   | fan_id, name                     | Fan speed in revolutions per minute                                       |
-|              | `unraid_fan_pwm_percent`                         | Gauge   | fan_id, name                     | Fan PWM duty cycle percentage (0-100)                                     |
-| **Health**   | `unraid_subsystem_status`                        | Gauge   | subsystem                        | Data-source health (0=healthy or disabled, 1=degraded, 2=unavailable)     |
-|              | `unraid_degraded_subsystem_count`                | Gauge   | -                                | Number of subsystems whose data source is degraded or unavailable         |
-| **MCP**      | `mcp_connection_events_total`                    | Counter | event                            | MCP connection and handshake events by bounded category                   |
-| **PSU**      | `unraid_psu_state`                               | Gauge   | state                            | PSU snapshot state (always 1); `state` carries the state                  |
-|              | `unraid_psu_device_state`                        | Gauge   | device, state                    | PSU device state (always 1); `state` carries the state                    |
-|              | `unraid_psu_voltage_volts`                       | Gauge   | device, sensor                   | PSU measured voltage in volts                                             |
-|              | `unraid_psu_current_amperes`                     | Gauge   | device, sensor                   | PSU measured current in amperes                                           |
-|              | `unraid_psu_power_watts`                         | Gauge   | device, sensor                   | PSU power in watts; output channels are DC, not wall power                |
-|              | `unraid_psu_temperature_celsius`                 | Gauge   | device, sensor                   | PSU temperature in Celsius                                                |
-|              | `unraid_psu_fan_rpm`                             | Gauge   | device, sensor                   | PSU fan revolutions per minute                                            |
-|              | `unraid_psu_load_percent`                        | Gauge   | device, sensor                   | PSU DC output load derived from rated capacity                            |
-|              | `unraid_psu_efficiency_percent`                  | Gauge   | device, sensor                   | PSU efficiency when a backend supplies it                                 |
+| Category     | Metric                                           | Type    | Labels                           | Description                                                                          |
+| ------------ | ------------------------------------------------ | ------- | -------------------------------- | ------------------------------------------------------------------------------------ |
+| **System**   | `unraid_system_info`                             | Gauge   | hostname, version, agent_version | Unraid system information (always 1)                                                 |
+|              | `unraid_system_uptime_seconds`                   | Gauge   | -                                | System uptime in seconds                                                             |
+|              | `unraid_cpu_usage_percent`                       | Gauge   | -                                | Current CPU usage percentage                                                         |
+|              | `unraid_cpu_user_percent`                        | Gauge   | -                                | CPU user-space utilization percentage from `/proc/stat` (omitted when unknown)       |
+|              | `unraid_cpu_system_percent`                      | Gauge   | -                                | CPU kernel/system utilization percentage from `/proc/stat` (omitted when unknown)    |
+|              | `unraid_cpu_iowait_percent`                      | Gauge   | -                                | CPU I/O wait utilization percentage from `/proc/stat` (omitted when unknown)         |
+|              | `unraid_cpu_steal_percent`                       | Gauge   | -                                | CPU hypervisor steal utilization percentage from `/proc/stat` (omitted when unknown) |
+|              | `unraid_cpu_temperature_celsius`                 | Gauge   | -                                | CPU temperature                                                                      |
+|              | `unraid_cpu_power_watts`                         | Gauge   | -                                | CPU package power (Intel RAPL); 0 when RAPL readings are not available               |
+|              | `unraid_dram_power_watts`                        | Gauge   | -                                | DRAM power (Intel RAPL); 0 when RAPL readings are not available                      |
+|              | `unraid_memory_total_bytes`                      | Gauge   | -                                | Total system memory                                                                  |
+|              | `unraid_memory_used_bytes`                       | Gauge   | -                                | Used system memory                                                                   |
+|              | `unraid_memory_usage_percent`                    | Gauge   | -                                | Memory usage percentage                                                              |
+|              | `unraid_system_safe_mode`                        | Gauge   | -                                | System booted in safe mode (1=safe mode, 0=normal; omitted when unknown)             |
+|              | `unraid_system_config_valid`                     | Gauge   | -                                | Unraid boot configuration validity (1=valid, 0=invalid; omitted when unknown)        |
+| **Array**    | `unraid_array_state`                             | Gauge   | -                                | Array state (1=started, 0=stopped)                                                   |
+|              | `unraid_array_total_bytes`                       | Gauge   | -                                | Total array capacity                                                                 |
+|              | `unraid_array_used_bytes`                        | Gauge   | -                                | Used array space                                                                     |
+|              | `unraid_array_free_bytes`                        | Gauge   | -                                | Free array space                                                                     |
+|              | `unraid_array_usage_percent`                     | Gauge   | -                                | Array usage percentage                                                               |
+|              | `unraid_array_capacity_sample_timestamp_seconds` | Gauge   | -                                | Unix time of the last capacity measurement; 0 when no sample is available            |
+|              | `unraid_parity_valid`                            | Gauge   | -                                | Parity validity (1=valid, 0=invalid)                                                 |
+|              | `unraid_parity_check_running`                    | Gauge   | -                                | 1 for a non-empty check status except `IDLE` or `idle`, else 0                       |
+|              | `unraid_parity_check_progress`                   | Gauge   | -                                | Parity check progress (0-100)                                                        |
+|              | `unraid_array_disabled_disks`                    | Gauge   | -                                | Number of disabled disks in the array, excluding unassigned parity slots             |
+|              | `unraid_array_invalid_disks`                     | Gauge   | -                                | Number of invalid disks in the array, excluding unassigned parity slots              |
+|              | `unraid_array_missing_disks`                     | Gauge   | -                                | Number of missing disks in the array                                                 |
+|              | `unraid_array_unmountable_disks`                 | Gauge   | -                                | Number of unmountable disks in the array                                             |
+| **Disks**    | `unraid_disk_temperature_celsius`                | Gauge   | disk, device, type               | Disk temperature; `type` is `Flash`, `SSD` (cache or pool) or `HDD`                  |
+|              | `unraid_disk_size_bytes`                         | Gauge   | disk, device                     | Disk total size                                                                      |
+|              | `unraid_disk_used_bytes`                         | Gauge   | disk, device                     | Disk used space                                                                      |
+|              | `unraid_disk_free_bytes`                         | Gauge   | disk, device                     | Disk free space                                                                      |
+|              | `unraid_disk_status`                             | Gauge   | disk, device, status             | Disk status: 1 for `DISK_OK`, `OK` or an empty status, else 0                        |
+|              | `unraid_disk_standby`                            | Gauge   | disk, device                     | Disk standby state                                                                   |
+|              | `unraid_disk_smart_status`                       | Gauge   | disk, device                     | SMART status: 0 only for `FAILED`, else 1                                            |
+| **Docker**   | `unraid_docker_container_state`                  | Gauge   | name, id, image                  | Container state (1=running)                                                          |
+|              | `unraid_docker_containers_total`                 | Gauge   | -                                | Total number of containers                                                           |
+|              | `unraid_docker_containers_running`               | Gauge   | -                                | Number of running containers                                                         |
+| **VMs**      | `unraid_vm_state`                                | Gauge   | name, uuid                       | VM state: 1 for `running`, 0 for all other states                                    |
+|              | `unraid_vms_total`                               | Gauge   | -                                | Total number of VMs                                                                  |
+|              | `unraid_vms_running`                             | Gauge   | -                                | Number of running VMs                                                                |
+| **UPS**      | `unraid_ups_status`                              | Gauge   | name, model                      | UPS status (1=online)                                                                |
+|              | `unraid_ups_battery_charge_percent`              | Gauge   | name                             | Battery charge percentage                                                            |
+|              | `unraid_ups_load_percent`                        | Gauge   | name                             | UPS load percentage                                                                  |
+|              | `unraid_ups_runtime_seconds`                     | Gauge   | name                             | Remaining runtime                                                                    |
+| **Shares**   | `unraid_share_used_bytes`                        | Gauge   | name                             | Measured share content; omitted when unknown                                         |
+|              | `unraid_share_storage_used_bytes`                | Gauge   | name                             | Backing-storage used space                                                           |
+|              | `unraid_share_storage_free_bytes`                | Gauge   | name                             | Backing-storage free space                                                           |
+|              | `unraid_share_storage_total_bytes`               | Gauge   | name                             | Backing-storage capacity                                                             |
+|              | `unraid_shares_total`                            | Gauge   | -                                | Total number of shares                                                               |
+| **Services** | `unraid_service_enabled`                         | Gauge   | service                          | Service enabled state                                                                |
+|              | `unraid_service_running`                         | Gauge   | service                          | Service running state                                                                |
+| **GPU**      | `unraid_gpu_temperature_celsius`                 | Gauge   | gpu, name                        | GPU temperature                                                                      |
+|              | `unraid_gpu_memory_temperature_celsius`          | Gauge   | gpu, name                        | GPU memory (VRAM) temperature                                                        |
+|              | `unraid_gpu_utilization_percent`                 | Gauge   | gpu, name                        | GPU utilization                                                                      |
+|              | `unraid_gpu_memory_used_bytes`                   | Gauge   | gpu, name                        | GPU memory used                                                                      |
+|              | `unraid_gpu_memory_total_bytes`                  | Gauge   | gpu, name                        | GPU memory total                                                                     |
+|              | `unraid_gpu_power_watts`                         | Gauge   | gpu, name                        | GPU power draw                                                                       |
+| **Fans**     | `unraid_fan_rpm`                                 | Gauge   | fan_id, name                     | Fan speed in revolutions per minute                                                  |
+|              | `unraid_fan_pwm_percent`                         | Gauge   | fan_id, name                     | Fan PWM duty cycle percentage (0-100)                                                |
+| **Health**   | `unraid_subsystem_status`                        | Gauge   | subsystem                        | Data-source health (0=healthy or disabled, 1=degraded, 2=unavailable)                |
+|              | `unraid_degraded_subsystem_count`                | Gauge   | -                                | Number of subsystems whose data source is degraded or unavailable                    |
+| **MCP**      | `mcp_connection_events_total`                    | Counter | event                            | MCP connection and handshake events by bounded category                              |
+| **PSU**      | `unraid_psu_state`                               | Gauge   | state                            | PSU snapshot state (always 1); `state` carries the state                             |
+|              | `unraid_psu_device_state`                        | Gauge   | device, state                    | PSU device state (always 1); `state` carries the state                               |
+|              | `unraid_psu_voltage_volts`                       | Gauge   | device, sensor                   | PSU measured voltage in volts                                                        |
+|              | `unraid_psu_current_amperes`                     | Gauge   | device, sensor                   | PSU measured current in amperes                                                      |
+|              | `unraid_psu_power_watts`                         | Gauge   | device, sensor                   | PSU power in watts; output channels are DC, not wall power                           |
+|              | `unraid_psu_temperature_celsius`                 | Gauge   | device, sensor                   | PSU temperature in Celsius                                                           |
+|              | `unraid_psu_fan_rpm`                             | Gauge   | device, sensor                   | PSU fan revolutions per minute                                                       |
+|              | `unraid_psu_load_percent`                        | Gauge   | device, sensor                   | PSU DC output load derived from rated capacity                                       |
+|              | `unraid_psu_efficiency_percent`                  | Gauge   | device, sensor                   | PSU efficiency when a backend supplies it                                            |
 
 The `event` label of `mcp_connection_events_total` is `initialize_ok`, `initialize_error`, `auth_rejected`,
 `origin_rejected`, `not_found` or `tools_list_ok`.

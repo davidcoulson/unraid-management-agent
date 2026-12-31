@@ -3,6 +3,7 @@ package collectors
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"github.com/tinkerologie/unraid-management-agent/daemon/dto"
 	"github.com/tinkerologie/unraid-management-agent/daemon/lib"
 	"github.com/tinkerologie/unraid-management-agent/daemon/logger"
+	"gopkg.in/ini.v1"
 )
 
 // SystemCollector collects overall system information including CPU, memory, uptime, and temperatures.
@@ -29,14 +32,17 @@ type SystemCollector struct {
 	ctx      *domain.Context
 	prevRAPL *lib.RAPLReading // Previous RAPL reading for power delta calculation
 
-	cpuMu          sync.Mutex
-	openCPUStat    func() (io.ReadCloser, error)
-	prevCPU        systemCPUSnapshot
-	lastCPUUsage   float64
-	lastCPUPerCore map[string]float64
+	cpuMu            sync.Mutex
+	openCPUStat      func() (io.ReadCloser, error)
+	prevCPU          systemCPUSnapshot
+	lastCPUUsage     float64
+	lastCPUPerCore   map[string]float64
+	lastCPUBreakdown *dto.CPUBreakdown
 
 	// sysfsRoot is the sysfs mount point ("/sys"); replaceable for tests.
 	sysfsRoot string
+	// varIni is the path to Unraid's runtime state file (constants.VarIni); replaceable for tests.
+	varIni string
 
 	// Sensor state belongs to this collector and survives dynamic refreshes.
 	sensorMu      sync.Mutex
@@ -121,10 +127,24 @@ func (c *SystemCollector) acceptTemperature(key, label string, value float64) bo
 
 // NewSystemCollector creates a new system information collector with the given context.
 func NewSystemCollector(ctx *domain.Context) *SystemCollector {
+	return NewSystemCollectorWithVarIni(ctx, constants.VarIni)
+}
+
+// NewSystemCollectorWithVarIni creates a system collector backed by an explicit var.ini path.
+func NewSystemCollectorWithVarIni(ctx *domain.Context, varIni string) *SystemCollector {
 	return &SystemCollector{
-		ctx: ctx, sysfsRoot: defaultSysfsRoot,
+		ctx:         ctx,
+		sysfsRoot:   defaultSysfsRoot,
+		varIni:      varIni,
 		openCPUStat: func() (io.ReadCloser, error) { return os.Open("/proc/stat") },
 	}
+}
+
+func (c *SystemCollector) varIniPath() string {
+	if c.varIni != "" {
+		return c.varIni
+	}
+	return constants.VarIni
 }
 
 // Collect gathers system information and publishes it to the event bus.
@@ -172,8 +192,12 @@ func (c *SystemCollector) collectSystemInfo() (*dto.SystemInfo, error) {
 		info.Hostname = hostname
 	}
 
+	// Load var.ini once per collection cycle and share across version fallback,
+	// parity check speed, and boot/configuration health flags.
+	varSection := c.loadVarIni()
+
 	// Get Unraid version
-	info.Version = c.getUnraidVersion()
+	info.Version = c.getUnraidVersionFromVarIni(varSection)
 
 	// Get Management Agent version
 	info.AgentVersion = c.ctx.Version
@@ -186,13 +210,14 @@ func (c *SystemCollector) collectSystemInfo() (*dto.SystemInfo, error) {
 		info.Uptime = uptime
 	}
 
-	// Aggregate and per-core usage share one snapshot and collection window.
-	cpuPercent, perCoreUsage, err := c.sampleCPU()
+	// Aggregate, per-core, and state breakdown usage share one snapshot and collection window.
+	cpuPercent, perCoreUsage, cpuBreakdown, err := c.sampleCPU()
 	if err != nil {
 		logger.Warning("Failed to get CPU info: %v", err)
 	} else {
 		info.CPUUsage = cpuPercent
 		info.CPUPerCore = perCoreUsage
+		info.CPUBreakdown = cpuBreakdown
 	}
 
 	// Get CPU model and specs
@@ -267,12 +292,16 @@ func (c *SystemCollector) collectSystemInfo() (*dto.SystemInfo, error) {
 	// Get additional system information
 	info.OpenSSLVersion = c.getOpenSSLVersion()
 	info.KernelVersion = c.getKernelVersion()
-	info.ParityCheckSpeed = c.getParityCheckSpeed()
+	info.ParityCheckSpeed = parityCheckSpeedFromVarIni(varSection)
 
-	// Get CPU power consumption from Intel RAPL
-	cpuPower, dramPower := c.getCPUPower()
+	// Get boot and configuration health flags from var.ini
+	populateBootConfigHealthFromVarIni(info, varSection)
+
+	// Get CPU power consumption from Intel RAPL and merge per-package power/temp
+	cpuPower, dramPower, pkgPower := c.getCPUPower()
 	info.CPUPowerWatts = cpuPower
 	info.DRAMPowerWatts = dramPower
+	info.CPUPackages = mergeCPUPackages(pkgPower, c.extractCPUPackageTemps(temperatures))
 
 	// Get CPU power state (scaling governor)
 	info.CPUPowerState = c.getCPUPowerState()
@@ -317,8 +346,9 @@ func (c cpuCounters) total() uint64 {
 func (c cpuCounters) idle() uint64 { return c[3] + c[4] }
 
 type systemCPUSnapshot struct {
-	aggregate cpuCounters
-	cores     map[string]cpuCounters
+	aggregate      cpuCounters
+	aggregateGuest uint64
+	cores          map[string]cpuCounters
 }
 
 func parseCPUSnapshot(r io.Reader) (systemCPUSnapshot, error) {
@@ -350,6 +380,13 @@ func parseCPUSnapshot(r io.Reader) (systemCPUSnapshot, error) {
 		}
 		if name == "cpu" {
 			snapshot.aggregate = counters
+			if len(fields) >= 10 {
+				guest, err := strconv.ParseUint(fields[9], 10, 64)
+				if err != nil {
+					return systemCPUSnapshot{}, fmt.Errorf("parse %s guest counter: %w", name, err)
+				}
+				snapshot.aggregateGuest = guest
+			}
 			foundAggregate = true
 		} else {
 			snapshot.cores[name] = counters
@@ -373,14 +410,24 @@ const (
 	cpuDeltaReset
 )
 
+func clampPercent(v float64) float64 {
+	return math.Max(0, math.Min(100, v))
+}
+
 func cpuUsageDelta(previous, current cpuCounters) (float64, cpuDeltaStatus) {
+	usage, _, status := cpuBreakdownDelta(previous, current, 0, 0)
+	return usage, status
+}
+
+func cpuBreakdownDelta(previous, current cpuCounters, prevGuest, currGuest uint64) (float64, *dto.CPUBreakdown, cpuDeltaStatus) {
 	status := cpuDeltaValid
 	switch {
 	case current.total() < previous.total():
 		previous = cpuCounters{}
+		prevGuest = 0
 		status = cpuDeltaReset
 	case current.total() == previous.total():
-		return 0, cpuDeltaZero
+		return 0, nil, cpuDeltaZero
 	}
 	var delta cpuCounters
 	for i := range delta {
@@ -391,21 +438,48 @@ func cpuUsageDelta(previous, current cpuCounters) (float64, cpuDeltaStatus) {
 	}
 	total := delta.total()
 	if total == 0 {
-		return 0, cpuDeltaZero
+		return 0, nil, cpuDeltaZero
 	}
-	busy := float64(total) - float64(delta.idle())
-	return math.Max(0, math.Min(100, busy/float64(total)*100)), status
+	var deltaGuest uint64
+	if currGuest >= prevGuest {
+		deltaGuest = currGuest - prevGuest
+	}
+	totalF := float64(total)
+	busy := totalF - float64(delta.idle())
+	usage := clampPercent(busy / totalF * 100)
+	breakdown := &dto.CPUBreakdown{
+		User:    clampPercent(float64(delta[0]) / totalF * 100),
+		Nice:    clampPercent(float64(delta[1]) / totalF * 100),
+		System:  clampPercent(float64(delta[2]) / totalF * 100),
+		Idle:    clampPercent(float64(delta[3]) / totalF * 100),
+		IOWait:  clampPercent(float64(delta[4]) / totalF * 100),
+		IRQ:     clampPercent(float64(delta[5]) / totalF * 100),
+		SoftIRQ: clampPercent(float64(delta[6]) / totalF * 100),
+		Steal:   clampPercent(float64(delta[7]) / totalF * 100),
+		Guest:   clampPercent(float64(deltaGuest) / totalF * 100),
+	}
+	return usage, breakdown, status
 }
 
-// sampleCPU retains the complete baseline on read/parse failure or an aggregate
-// zero delta. Returned maps are copies so published DTOs cannot mutate history.
-func (c *SystemCollector) sampleCPU() (float64, map[string]float64, error) {
+func cloneCPUBreakdown(b *dto.CPUBreakdown) *dto.CPUBreakdown {
+	if b == nil {
+		return nil
+	}
+	cp := *b
+	return &cp
+}
+
+// sampleCPU reads /proc/stat once and computes aggregate usage, per-core usage,
+// and the per-state CPU breakdown over the same window. It retains the complete
+// baseline on read/parse failure or an aggregate zero delta. Returned maps and
+// breakdown pointers are copies so published DTOs cannot mutate history.
+func (c *SystemCollector) sampleCPU() (float64, map[string]float64, *dto.CPUBreakdown, error) {
 	c.cpuMu.Lock()
 	defer c.cpuMu.Unlock()
 
 	file, err := c.openCPUStat()
 	if err != nil {
-		return 0, nil, fmt.Errorf("open CPU stats: %w", err)
+		return 0, nil, nil, fmt.Errorf("open CPU stats: %w", err)
 	}
 	defer func() {
 		if err := file.Close(); err != nil {
@@ -414,11 +488,16 @@ func (c *SystemCollector) sampleCPU() (float64, map[string]float64, error) {
 	}()
 	snapshot, err := parseCPUSnapshot(file)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	usage, status := cpuUsageDelta(c.prevCPU.aggregate, snapshot.aggregate)
+	usage, breakdown, status := cpuBreakdownDelta(
+		c.prevCPU.aggregate,
+		snapshot.aggregate,
+		c.prevCPU.aggregateGuest,
+		snapshot.aggregateGuest,
+	)
 	if status == cpuDeltaZero {
-		return c.lastCPUUsage, maps.Clone(c.lastCPUPerCore), nil
+		return c.lastCPUUsage, maps.Clone(c.lastCPUPerCore), cloneCPUBreakdown(c.lastCPUBreakdown), nil
 	}
 	perCore := make(map[string]float64, len(snapshot.cores))
 	for name, counters := range snapshot.cores {
@@ -432,7 +511,8 @@ func (c *SystemCollector) sampleCPU() (float64, map[string]float64, error) {
 	c.prevCPU = snapshot
 	c.lastCPUUsage = usage
 	c.lastCPUPerCore = perCore
-	return usage, maps.Clone(perCore), nil
+	c.lastCPUBreakdown = breakdown
+	return usage, maps.Clone(perCore), cloneCPUBreakdown(breakdown), nil
 }
 
 func (c *SystemCollector) getMemoryInfo() (uint64, uint64, uint64, uint64, uint64, error) {
@@ -1126,8 +1206,20 @@ func (c *SystemCollector) getKernelVersion() string {
 	return strings.TrimSpace(output)
 }
 
-// getUnraidVersion gets the Unraid OS version
-func (c *SystemCollector) getUnraidVersion() string {
+// loadVarIni loads and parses var.ini once, returning its default section or
+// nil when the file is missing or unreadable.
+func (c *SystemCollector) loadVarIni() *ini.Section {
+	cfg, err := ini.Load(c.varIniPath())
+	if err != nil {
+		logger.Debug("System: Failed to load %s: %v", c.varIniPath(), err)
+		return nil
+	}
+	return cfg.Section("")
+}
+
+// getUnraidVersionFromVarIni gets the Unraid OS version from /etc/unraid-version
+// or falls back to the already-parsed var.ini section.
+func (c *SystemCollector) getUnraidVersionFromVarIni(section *ini.Section) string {
 	// Try reading from /etc/unraid-version first
 	data, err := os.ReadFile("/etc/unraid-version")
 	if err == nil {
@@ -1142,60 +1234,93 @@ func (c *SystemCollector) getUnraidVersion() string {
 		return content
 	}
 
-	// Fallback: try reading from /var/local/emhttp/var.ini
-	varIniPath := "/var/local/emhttp/var.ini"
-	varIniData, err := os.ReadFile(varIniPath)
-	if err == nil {
-		lines := strings.SplitSeq(string(varIniData), "\n")
-		for line := range lines {
-			line = strings.TrimSpace(line)
-			if after, ok := strings.CutPrefix(line, "version="); ok {
-				version := after
-				version = strings.Trim(version, "\"")
-				return version
-			}
-		}
+	// Fallback: read from parsed var.ini
+	if section != nil && section.HasKey("version") {
+		return strings.TrimSpace(strings.Trim(section.Key("version").String(), `"`))
 	}
 
 	// If all else fails, return empty string
 	return ""
 }
 
-// getParityCheckSpeed gets the parity check speed from var.ini
-func (c *SystemCollector) getParityCheckSpeed() string {
-	// Try to read from /var/local/emhttp/var.ini
-	data, err := os.ReadFile("/var/local/emhttp/var.ini")
-	if err != nil {
+// parityCheckSpeedFromVarIni extracts the parity check speed from the parsed var.ini section.
+func parityCheckSpeedFromVarIni(section *ini.Section) string {
+	if section == nil || !section.HasKey("sbSynced") {
 		return ""
 	}
+	value := strings.Trim(section.Key("sbSynced").String(), `"`)
+	if strings.Contains(value, "MB/s") {
+		return value
+	}
+	return ""
+}
 
-	// Parse for sbSynced line which contains parity check speed
-	lines := strings.SplitSeq(string(data), "\n")
-	for line := range lines {
-		if strings.HasPrefix(line, "sbSynced=") {
-			// Extract the speed part (e.g., "18645 MB/s + 38044 MB/s")
-			parts := strings.SplitN(line, "=", 2)
-			if len(parts) == 2 {
-				value := strings.Trim(parts[1], "\"")
-				// Look for the speed pattern
-				if strings.Contains(value, "MB/s") {
-					return value
-				}
-			}
-		}
+// populateBootConfigHealthFromVarIni parses boot and configuration health flags from var.ini.
+// Pointer fields remain nil when var.ini is missing/unreadable or keys are absent/empty,
+// so absent runtime state never fabricates a false config_valid=false alarm.
+func populateBootConfigHealthFromVarIni(info *dto.SystemInfo, section *ini.Section) {
+	if section == nil {
+		return
 	}
 
-	return ""
+	if section.HasKey("safeMode") {
+		if val, ok := parseVarIniBool(section.Key("safeMode").String()); ok {
+			info.SafeMode = new(val)
+		}
+	}
+	if section.HasKey("startMode") {
+		info.StartMode = strings.TrimSpace(strings.Trim(section.Key("startMode").String(), `"`))
+	}
+	if section.HasKey("configError") {
+		info.ConfigError = strings.TrimSpace(strings.Trim(section.Key("configError").String(), `"`))
+	}
+	// emhttpd reports "yes" or the reason the configuration is invalid (such as "error",
+	// "invalid", "ineligible", "nokeyserver" or "withdrawn"), not a yes/no flag.
+	if raw := strings.TrimSpace(strings.Trim(section.Key("configValid").String(), `"`)); raw != "" {
+		valid := strings.EqualFold(raw, "yes")
+		info.ConfigValid = new(valid)
+		if !valid && info.ConfigError == "" {
+			info.ConfigError = raw
+		}
+	}
+}
+
+func parseVarIniBool(raw string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(strings.Trim(raw, `"`))) {
+	case "yes", "true", "1":
+		return true, true
+	case "no", "false", "0":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+var packageIDTempRe = regexp.MustCompile(`(?i)package[_\s]+id[_\s]+(\d+)`)
+
+// readRAPLReading reads current RAPL energy counters, respecting c.sysfsRoot and
+// c.now when overridden in tests.
+func (c *SystemCollector) readRAPLReading() *lib.RAPLReading {
+	var reading *lib.RAPLReading
+	if c.sysfsRoot != "" && c.sysfsRoot != defaultSysfsRoot {
+		reading = lib.ReadRAPLEnergyAt(filepath.Join(c.sysfsRoot, "class", "powercap"))
+	} else {
+		reading = lib.ReadRAPLEnergy()
+	}
+	if reading != nil && c.now != nil {
+		reading.Time = c.now()
+	}
+	return reading
 }
 
 // getCPUPower reads CPU power consumption from Intel RAPL (Running Average Power Limit).
 // It requires two consecutive readings to calculate power in watts.
 // Returns nil pointers if RAPL is not available or on the first collection cycle.
-func (c *SystemCollector) getCPUPower() (cpuPower *float64, dramPower *float64) {
-	currRAPL := lib.ReadRAPLEnergy()
+func (c *SystemCollector) getCPUPower() (cpuPower *float64, dramPower *float64, pkgPower []lib.RAPLPackagePower) {
+	currRAPL := c.readRAPLReading()
 	if currRAPL == nil {
 		c.prevRAPL = nil
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	// Calculate power from delta between previous and current readings
@@ -1207,7 +1332,7 @@ func (c *SystemCollector) getCPUPower() (cpuPower *float64, dramPower *float64) 
 	if power == nil {
 		// First reading — no delta available yet
 		logger.Debug("RAPL: first reading captured, power will be available on next collection")
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	cpu := power.PackageWatts
@@ -1221,7 +1346,320 @@ func (c *SystemCollector) getCPUPower() (cpuPower *float64, dramPower *float64) 
 		dram = &d
 	}
 
-	return &cpu, dram
+	return &cpu, dram, power.Packages
+}
+
+// extractCPUPackageTemps extracts per-socket CPU package temperatures keyed by
+// package ID from parsed temperature readings (sensors -u or hwmon) with a
+// direct hwmon sysfs scan to distinguish multi-socket AMD k10temp chips.
+func (c *SystemCollector) extractCPUPackageTemps(temperatures map[string]float64) map[int]float64 {
+	// 1. Explicit "Package id N" entries from chip-prefixed CPU drivers (sensors -u).
+	pkgTemps := make(map[int]float64)
+	for name, temp := range temperatures {
+		if !lib.IsPlausibleTempC(temp) {
+			continue
+		}
+		chip, rest, ok := strings.Cut(name, "_")
+		if !ok || !isCPUDriverPrefix(strings.ToLower(chip)) {
+			continue
+		}
+		if matches := packageIDTempRe.FindStringSubmatch(rest); len(matches) == 2 {
+			if id, err := strconv.Atoi(matches[1]); err == nil && id >= 0 {
+				pkgTemps[id] = temp
+			}
+		}
+	}
+	if len(pkgTemps) > 0 {
+		return c.mapDieTempsToPackages(pkgTemps)
+	}
+
+	// 2. Chip-prefixed AMD k10temp / zenpower entries from sensors -u.
+	tdieByChip := make(map[string]float64)
+	tctlByChip := make(map[string]float64)
+	chipSet := make(map[string]struct{})
+	for name, temp := range temperatures {
+		if !lib.IsPlausibleTempC(temp) {
+			continue
+		}
+		chip, rest, ok := strings.Cut(name, "_")
+		if !ok {
+			continue
+		}
+		chipLower := strings.ToLower(chip)
+		if !strings.HasPrefix(chipLower, "k10temp") && !strings.HasPrefix(chipLower, "zenpower") {
+			continue
+		}
+		restLower := strings.ToLower(rest)
+		switch {
+		case strings.Contains(restLower, "tdie"):
+			tdieByChip[chip] = temp
+			chipSet[chip] = struct{}{}
+		case strings.Contains(restLower, "tctl"):
+			tctlByChip[chip] = temp
+			chipSet[chip] = struct{}{}
+		}
+	}
+	if len(chipSet) > 0 {
+		chips := make([]string, 0, len(chipSet))
+		for chip := range chipSet {
+			chips = append(chips, chip)
+		}
+		slices.Sort(chips)
+		for idx, chip := range chips {
+			if v, ok := tdieByChip[chip]; ok {
+				pkgTemps[idx] = v
+			} else if v, ok := tctlByChip[chip]; ok {
+				pkgTemps[idx] = v
+			}
+		}
+		return pkgTemps
+	}
+
+	// 3. Direct sysfs hwmon scan (authoritatively filters by CPU hwmon driver and
+	// distinguishes multi-socket k10temp chips).
+	hwmonTemps, hwmonScanned := c.readHwmonPackageTemps()
+	if len(hwmonTemps) > 0 {
+		return hwmonTemps
+	}
+	if hwmonScanned {
+		return nil
+	}
+
+	// 4. Bare Package id N / Tdie / Tctl fallback only when sysfs hwmon is absent.
+	for name, temp := range temperatures {
+		if !lib.IsPlausibleTempC(temp) {
+			continue
+		}
+		if matches := packageIDTempRe.FindStringSubmatch(name); len(matches) == 2 {
+			if id, err := strconv.Atoi(matches[1]); err == nil && id >= 0 {
+				pkgTemps[id] = temp
+			}
+		}
+	}
+	if len(pkgTemps) > 0 {
+		return c.mapDieTempsToPackages(pkgTemps)
+	}
+
+	var hasTdie, hasTctl bool
+	var tdieVal, tctlVal float64
+	for name, temp := range temperatures {
+		if !lib.IsPlausibleTempC(temp) {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "tdie":
+			hasTdie = true
+			tdieVal = temp
+		case "tctl":
+			hasTctl = true
+			tctlVal = temp
+		}
+	}
+	if hasTdie {
+		pkgTemps[0] = tdieVal
+	} else if hasTctl {
+		pkgTemps[0] = tctlVal
+	}
+
+	return pkgTemps
+}
+
+const maxHwmonAttrBytes = 4096
+
+func readBoundedHwmonFile(path string) (string, bool) {
+	data, err := lib.ReadBoundedRegularFile(path, maxHwmonAttrBytes)
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(string(data)), true
+}
+
+func isCPUHwmonDriver(chipLower string) bool {
+	switch chipLower {
+	case "coretemp", "k10temp", "zenpower", "fam15h_power", "amd_energy", "k8temp":
+		return true
+	default:
+		return false
+	}
+}
+
+func isCPUDriverPrefix(chipLower string) bool {
+	base, _, _ := strings.Cut(chipLower, "-")
+	return isCPUHwmonDriver(base)
+}
+
+func (c *SystemCollector) readHwmonPackageTemps() (map[int]float64, bool) {
+	hwmonRoot := filepath.Join(c.sysfsRoot, "class", "hwmon")
+	entries, err := os.ReadDir(hwmonRoot)
+	if err != nil {
+		return nil, false
+	}
+
+	type hwmonEntry struct {
+		idx  int
+		name string
+	}
+	var hwmonDirs []hwmonEntry
+	for _, entry := range entries {
+		suffix, ok := strings.CutPrefix(entry.Name(), "hwmon")
+		if !ok {
+			continue
+		}
+		idx, err := strconv.Atoi(suffix)
+		if err != nil || idx < 0 {
+			continue
+		}
+		hwmonDirs = append(hwmonDirs, hwmonEntry{idx: idx, name: entry.Name()})
+	}
+	slices.SortFunc(hwmonDirs, func(a, b hwmonEntry) int {
+		return cmp.Compare(a.idx, b.idx)
+	})
+
+	explicitPkg := make(map[int]float64)
+	var amdChipTemps []float64
+
+	for _, hd := range hwmonDirs {
+		chipDir := filepath.Join(hwmonRoot, hd.name)
+		chipName, ok := readBoundedHwmonFile(filepath.Join(chipDir, "name"))
+		chipLower := strings.ToLower(chipName)
+		if !ok || !isCPUHwmonDriver(chipLower) {
+			continue
+		}
+		isAMD := chipLower == "k10temp" || chipLower == "zenpower"
+
+		var hasTdie, hasTctl bool
+		var tdieVal, tctlVal float64
+
+		for j := 1; j < 20; j++ {
+			inputPath := filepath.Join(chipDir, fmt.Sprintf("temp%d_input", j))
+			rawVal, ok := readBoundedHwmonFile(inputPath)
+			if !ok {
+				continue
+			}
+			milliC, err := strconv.ParseFloat(rawVal, 64)
+			if err != nil {
+				continue
+			}
+			tempC := milliC / 1000.0
+			label, _ := readBoundedHwmonFile(filepath.Join(chipDir, fmt.Sprintf("temp%d_label", j)))
+			if !c.acceptTemperature(inputPath, label, tempC) {
+				continue
+			}
+
+			if matches := packageIDTempRe.FindStringSubmatch(label); len(matches) == 2 {
+				if id, err := strconv.Atoi(matches[1]); err == nil && id >= 0 {
+					explicitPkg[id] = tempC
+				}
+			}
+
+			if isAMD {
+				switch strings.ToLower(label) {
+				case "tdie":
+					hasTdie = true
+					tdieVal = tempC
+				case "tctl":
+					hasTctl = true
+					tctlVal = tempC
+				}
+			}
+		}
+
+		if isAMD {
+			if hasTdie {
+				amdChipTemps = append(amdChipTemps, tdieVal)
+			} else if hasTctl {
+				amdChipTemps = append(amdChipTemps, tctlVal)
+			}
+		}
+	}
+
+	if len(explicitPkg) > 0 {
+		return c.mapDieTempsToPackages(explicitPkg), true
+	}
+	if len(amdChipTemps) > 0 {
+		res := make(map[int]float64, len(amdChipTemps))
+		for i, temp := range amdChipTemps {
+			res[i] = temp
+		}
+		return res, true
+	}
+	return nil, true
+}
+
+// mapDieTempsToPackages converts coretemp "Package id N" temperatures to
+// temperatures keyed by package, keeping the hottest die. The kernel numbers dies
+// there, not packages, in package and die order. Temperatures are returned
+// unchanged when the topology is unknown or does not contain every die.
+func (c *SystemCollector) mapDieTempsToPackages(temps map[int]float64) map[int]float64 {
+	type die struct{ pkg, id int }
+	seen := make(map[die]bool)
+	dirs, _ := filepath.Glob(filepath.Join(c.sysfsRoot, "devices", "system", "cpu", "cpu[0-9]*", "topology"))
+	for _, dir := range dirs {
+		pkg, pkgErr := strconv.Atoi(readSysfsValue(filepath.Join(dir, "physical_package_id")))
+		id, dieErr := strconv.Atoi(readSysfsValue(filepath.Join(dir, "die_id")))
+		if pkgErr == nil && dieErr == nil {
+			seen[die{pkg, id}] = true
+		}
+	}
+	dies := slices.SortedFunc(maps.Keys(seen), func(a, b die) int {
+		return cmp.Or(cmp.Compare(a.pkg, b.pkg), cmp.Compare(a.id, b.id))
+	})
+	result := make(map[int]float64)
+	for n, temp := range temps {
+		if n >= len(dies) {
+			return temps
+		}
+		pkg := dies[n].pkg
+		if hottest, ok := result[pkg]; !ok || temp > hottest {
+			result[pkg] = temp
+		}
+	}
+	return result
+}
+
+// mergeCPUPackages combines per-socket RAPL power deltas and package temperatures
+// by package ID, returning a deterministic slice sorted ascending by ID.
+func mergeCPUPackages(raplPkgs []lib.RAPLPackagePower, pkgTemps map[int]float64) []dto.CPUPackageInfo {
+	if len(raplPkgs) == 0 && len(pkgTemps) == 0 {
+		return nil
+	}
+
+	byID := make(map[int]dto.CPUPackageInfo, max(len(raplPkgs), len(pkgTemps)))
+	for _, p := range raplPkgs {
+		name := p.Name
+		if name == "" {
+			name = fmt.Sprintf("package-%d", p.ID)
+		}
+		watts := p.Watts
+		byID[p.ID] = dto.CPUPackageInfo{
+			ID:         p.ID,
+			Name:       name,
+			PowerWatts: &watts,
+		}
+	}
+
+	for id, temp := range pkgTemps {
+		t := temp
+		if existing, ok := byID[id]; ok {
+			existing.TempCelsius = &t
+			byID[id] = existing
+		} else {
+			byID[id] = dto.CPUPackageInfo{
+				ID:          id,
+				Name:        fmt.Sprintf("package-%d", id),
+				TempCelsius: &t,
+			}
+		}
+	}
+
+	result := make([]dto.CPUPackageInfo, 0, len(byID))
+	for _, pkg := range byID {
+		result = append(result, pkg)
+	}
+	slices.SortFunc(result, func(a, b dto.CPUPackageInfo) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return result
 }
 
 // getCPUPowerState reads the current CPU scaling governor configuration.

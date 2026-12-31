@@ -137,10 +137,22 @@ func (c Config) TLSEnabled() bool {
 	return strings.TrimSpace(c.TLSCertFile) != "" && strings.TrimSpace(c.TLSKeyFile) != ""
 }
 
+// AuthEnabled reports whether network bearer authentication is active, either
+// via the legacy API_TOKEN or at least one non-revoked managed token.
+func (c Config) AuthEnabled(managedTokensRequireAuth bool) bool {
+	return strings.TrimSpace(c.APIToken) != "" || managedTokensRequireAuth
+}
+
+// WritesLockedWithManagedTokens reports whether network write access is refused
+// given whether managed tokens require authentication.
+func (c Config) WritesLockedWithManagedTokens(managedTokensRequireAuth bool) bool {
+	return !c.AuthEnabled(managedTokensRequireAuth) && !c.AllowUnauthenticatedWrites
+}
+
 // WritesLocked reports whether network write access is refused: no API token is
 // configured and the AllowUnauthenticatedWrites opt-out is off (#245).
 func (c Config) WritesLocked() bool {
-	return strings.TrimSpace(c.APIToken) == "" && !c.AllowUnauthenticatedWrites
+	return c.WritesLockedWithManagedTokens(false)
 }
 
 // DiscoveryConfig holds zeroconf (mDNS/DNS-SD) auto-discovery settings.
