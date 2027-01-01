@@ -3,15 +3,15 @@
 <!DOCTYPE PLUGIN [
     <!ENTITY name        "unraid-management-agent">
     <!ENTITY author      "Ruaan Deysel">
-    <!ENTITY version     "2026.12.31.01">
+    <!ENTITY version     "2027.01.01.01">
     <!ENTITY gitURL      "https://github.com/davidcoulson/&name;">
     <!ENTITY pluginURL   "&gitURL;/raw/release/fork/&name;.plg">
     <!ENTITY supportURL  "https://forums.unraid.net/topic/196675-plugin-unraid-management-agent">
     <!ENTITY launch      "Settings/unraid-management-agent">
     <!ENTITY bundle      "&name;-&version;.tgz">
     <!ENTITY bundleURL   "&gitURL;/releases/download/v&version;/&bundle;">
-    <!ENTITY md5         "af6c19f78400dadc5daf293a327a53b0"> <!-- pragma: allowlist secret -->
-    <!ENTITY sha256      "123a0fde132d678b86351f1d96f033a9598d63b95dd358c8f24a6c572d2d64cc"> <!-- pragma: allowlist secret -->
+    <!ENTITY md5         "c69d109ce09f2c6be9d532226853d771"> <!-- pragma: allowlist secret -->
+    <!ENTITY sha256      "0a8ac5777f39241b05ddb5fbe46997b4e525286e24d8a303683b03d9fd4dd2d4"> <!-- pragma: allowlist secret -->
 ]>
 
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="server" min="7.2.0" pluginURL="&pluginURL;" support="&supportURL;" project="&gitURL;" readme="&gitURL;#readme">
@@ -21,6 +21,11 @@ Monitor and control your Unraid system via REST API, WebSocket, MCP, Prometheus,
 </DESCRIPTION>
 
 <CHANGES>
+### 2027.01.01.01
+
+- Upstream v2027.01.00.
+- Fork-only: ZFS snapshot and dataset websocket topics are opt-in.
+
 ### 2027.01.00
 
 ### Added
